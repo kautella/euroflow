@@ -3,7 +3,14 @@ import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { utc } from './client';
 
 export function Brand() {
-  return <div className="brand"><span aria-hidden="true">e/f</span>euroflow</div>;
+  return <div className="brand">
+    <span className="brand-chip" aria-hidden="true">
+      <span className="atomic-number">63</span>
+      <span className="element-symbol">Ef</span>
+      <span className="element-name">euroflow</span>
+    </span>
+    euroflow
+  </div>;
 }
 
 export function Button({ appearance = 'standard', ...props }: ComponentPropsWithRef<'button'> & {
