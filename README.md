@@ -1,6 +1,6 @@
 # Euroflow
 
-Euroflow is a self-hosted budgeting project for one household. Each person uses an individual account and an emailed sign-in code. The current milestone includes setup, an operational status page, member management, and sessions.
+Euroflow is a self-hosted budgeting project for one household. Each person uses an individual account and an emailed sign-in code. The current milestone includes setup, an operational status page, member management, sessions, and a manual ledger of accounts, payees, entries, splits, transfers and reconciliations.
 
 ## Run locally
 
@@ -47,6 +47,16 @@ Administrators add members, change roles, and disable or restore accounts. The s
 
 Sessions last seven days. Use **Sessions** to revoke another session for your account or sign out the current device. When the home server is unavailable, the open tab can display data already loaded in memory. All edits require a live connection. Reloading or opening a new tab needs the server to load household data.
 
+### Accounts, payees and reconciliation
+
+Administrators create cash, checking and savings accounts with an explicit opening balance in EUR. Balances are derived from entries plus that opening balance; Euroflow stores every amount as an integer number of cents and never uses floating point arithmetic. Members see the same household ledger, but only administrators can change accounts, payees, entries, transfers or reconciliations.
+
+An entry can be a single line or a set of split lines. Split lines must add up exactly to the entry amount. Transfers link two distinct accounts and apply financial edits and deletions to both sides in one database transaction. Each side has its own posting date and clears independently when it appears on its account statement. Posting dates default to the transfer date.
+
+Reconciliation matches the cleared entries dated on or before a statement date to the statement closing balance. A successful reconciliation stores an audited record and locks those cleared entries. A mismatch returns the difference instead of locking anything. Resolve it by posting an explicit adjustment with a written reason, or by reopening the latest locked statement for the account. Reopening unlocks its entries and preserves the record in the reconciliation history. A cleared entry cannot be added to a locked statement period.
+
+Every ledger write carries a retry key in the `X-Idempotency-Key` header. If the response is lost, the open tab can retry the original request with the same key, including after the same administrator signs in again. Repeating the same request returns the original answer; reusing a key with different values returns `idempotency_conflict`. Edits and deletes include the record version the tab rendered with. An outdated version returns `stale_record` with the current version, so an older tab cannot overwrite a newer change.
+
 Euroflow records setup, account, session and stored-secret changes in an append-only audit table with actor, target, request ID and timestamp. The server-only secret store encrypts values with AES-256-GCM and binds each envelope to its secret name. Its encryption key and the email code verification key are derived independently from `EUROFLOW_KEY`. SMTP configuration stays in the server's deployment environment.
 
 ### Stop, restart and upgrade
@@ -64,7 +74,17 @@ Compose provisions the runtime database login, then applies pending migrations a
 | --- | --- |
 | `GET /api/health` | HTTP 200 while the API is running |
 | `GET /api/ready` | HTTP 200 when PostgreSQL answers or HTTP 503 when unavailable |
-| `GET /api/openapi.json` | Setup, sign-in, member and session API contract |
+| `GET /api/openapi.json` | Setup, sign-in, member, session and ledger API contract |
+| `GET /api/accounts`, `POST /api/accounts` | List balances or create an account |
+| `GET /api/accounts/:id` | Account summary, register entries and reconciliation history |
+| `PATCH /api/accounts/:id`, `DELETE /api/accounts/:id` | Change or remove an empty account |
+| `POST /api/accounts/:id/adjustments` | Post an explicit audited reconciliation adjustment |
+| `GET /api/payees`, `POST /api/payees` | List or create payees |
+| `PATCH /api/payees/:id`, `DELETE /api/payees/:id` | Rename or remove an unused payee |
+| `POST /api/transactions`, `PATCH /api/transactions/:id`, `DELETE /api/transactions/:id` | Create, edit or remove a standard entry with optional splits |
+| `POST /api/transfers`, `PATCH /api/transfers/:id`, `DELETE /api/transfers/:id` | Create, edit or remove both sides of a transfer |
+| `POST /api/reconciliations` | Lock cleared entries through a statement date |
+| `POST /api/reconciliations/:id/reopen` | Unlock a reconciliation and keep its history |
 
 ## Contribute
 
@@ -87,7 +107,7 @@ For Vite hot reload, set `EUROFLOW_ORIGIN=http://127.0.0.1:5173` on the Compose 
 
 CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning and migration history across restart. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
 
-After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser test signs in through Mailpit, verifies the roster during disconnection and recovery, then signs out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
+After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser tests sign in through Mailpit, verify the roster during disconnection and recovery, then create account register entries and a reconciliation before signing out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
 
 ## License
 

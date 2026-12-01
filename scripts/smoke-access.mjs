@@ -20,15 +20,18 @@ assert.equal(setting('NODE_ENV'), 'development');
 
 const app = 'http://' + compose('port', 'app', '3000');
 const inbox = 'http://' + compose('port', 'mailpit', '8025');
-const email = 'ComposeAdmin@example.test';
+const browserEmail = 'ComposeAdmin@example.test';
+const recoveryEmail = 'ComposeRecovery@example.test';
+const email = mode === 'fresh' ? browserEmail : recoveryEmail;
 
-function server(path, input, cookie) {
+function server(path, input, cookie, sessionId) {
   return globalThis.fetch(app + '/api' + path, {
     signal: globalThis.AbortSignal.timeout(6000),
     method: input ? 'POST' : 'GET',
     headers: {
       ...(input && { Origin: app, 'Content-Type': 'application/json' }),
       ...(cookie && { Cookie: cookie }),
+      ...(sessionId && { 'X-Euroflow-Session': sessionId }),
     },
     body: input && JSON.stringify(input),
   });
@@ -76,8 +79,14 @@ const { identity } = await signedIn.json();
 assert.equal(identity.household, 'Compose household');
 assert.equal(identity.member.email, email);
 assert.equal(identity.member.role, 'ADMIN');
+if (mode === 'fresh') {
+  const invited = await server('/members', { email: recoveryEmail, role: 'ADMIN' }, cookie, identity.session.id);
+  assert.equal(invited.status, 204);
+}
 const roster = await server('/members', undefined, cookie);
 assert.equal(roster.status, 200);
-assert.deepEqual((await roster.json()).map(member => [member.email, member.role]), [[email, 'ADMIN']]);
+assert.deepEqual((await roster.json()).map(member => [member.email, member.role]), [
+  [browserEmail, 'ADMIN'], [recoveryEmail, 'ADMIN'],
+]);
 
 log(`Compose ${mode} passed with a real SMTP delivery to Mailpit`);

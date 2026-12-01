@@ -6,6 +6,7 @@ import { reject } from './access/http.js';
 import type { AccessSettings } from './access/http.js';
 import { memberRoutes } from './access/members.js';
 import { signInRoutes } from './access/sign-in.js';
+import { ledgerRoutes } from './ledger/index.js';
 
 export function buildApp(checkDatabase: () => Promise<void>, access?: AccessSettings) {
   const app = Fastify({
@@ -52,6 +53,7 @@ export function buildApp(checkDatabase: () => Promise<void>, access?: AccessSett
       });
       signInRoutes(api, access);
       memberRoutes(api, access);
+      ledgerRoutes(api, access);
       api.get('/openapi.json', { schema: { hide: true } }, () => api.swagger());
     }, { prefix: '/api' });
   }

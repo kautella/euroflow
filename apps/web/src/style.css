@@ -170,6 +170,20 @@ dialog p { margin: 12px 0 16px; overflow-wrap: anywhere; }
 .readout > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding: 8px 0; border-bottom: 1px solid var(--table-head); overflow-wrap: anywhere; }
 .readout dt { color: var(--quiet); }
 .invite-form { display: grid; align-items: end; gap: 12px; grid-template-columns: minmax(0, 1fr) minmax(125px, 160px) auto; }
+a { color: var(--highlight); }
+a.action { text-decoration: none; }
+.money, td.numeric, .readout .money { font-family: var(--mono); font-feature-settings: "tnum", "ss01", "ss04"; }
+.positive { color: var(--success); }
+.negative { color: var(--error); }
+.form-grid { display: grid; align-items: end; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.form-grid .action { justify-self: start; }
+.inline-form { display: grid; align-items: end; gap: 12px; grid-template-columns: minmax(0, 1fr) auto; }
+.summary-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.split-box { display: grid; gap: 12px; margin-top: 16px; padding: 16px; border: 1px solid var(--table-head); border-radius: 4px; background: var(--page); }
+.split-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.split-line { display: grid; align-items: end; gap: 12px; grid-template-columns: minmax(110px, .8fr) minmax(140px, 1fr) minmax(160px, 1.4fr) auto; }
+.mismatch { display: grid; gap: 12px; }
 
 @media (max-width: 720px) {
   .workspace { display: block; }
@@ -183,4 +197,6 @@ dialog p { margin: 12px 0 16px; overflow-wrap: anywhere; }
   .content, .card, .entry-screen { padding: 16px; }
   .invite-form { grid-template-columns: 1fr; }
   .invite-form .action { justify-self: start; }
+  .inline-form, .split-line { grid-template-columns: 1fr; }
+  .form-grid .action, .inline-form .action { justify-self: start; }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet } from '@tanstack/react-router';
-import { describe, linkFailed, request, RequestError, roles, sessionRejected } from './client';
+import { createLedgerWriter, describe, linkFailed, request, RequestError, roles, sessionRejected } from './client';
 import type { AccessState } from './client';
 import { ConnectionContext, useConnection } from './connection';
 import { Enrollment } from './enrollment';
@@ -23,6 +23,10 @@ export function Shell() {
     networkMode: 'always', refetchInterval: 5000,
   });
   const { refetch } = access;
+  const [ledgerWriter] = useState(createLedgerWriter);
+  const [pendingLedgerActors, setPendingLedgerActors] = useState(() => new Set<string>());
+  const [retryingLedger, setRetryingLedger] = useState(false);
+  const [retryMessage, setRetryMessage] = useState<{ session: string; text: string; tone: 'error' | 'notice' }>();
   const [lostAt, setLostAt] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
@@ -37,7 +41,7 @@ export function Shell() {
       // The server rejected this session: drop the signed-in view and its private
       // cache now, even if the follow-up status check cannot reach the server.
       queryClient.removeQueries({ predicate: query =>
-        ['members', 'sessions'].includes(String(query.queryKey[0])) });
+        ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0])) });
       queryClient.setQueryData<AccessState>(['access'], previous => previous && {
         ...previous, phase: 'login', identity: null, setupAvailable: false,
       });
@@ -57,8 +61,21 @@ export function Shell() {
   }, [refetch]);
 
   useEffect(() => {
+    const memberId = identity?.member.id;
+    if (!memberId) return;
+    const pending = ledgerWriter.hasPending(memberId);
+    setPendingLedgerActors(previous => {
+      const next = new Set(previous);
+      if (pending) next.add(memberId);
+      else next.delete(memberId);
+      return next;
+    });
+  }, [identity?.member.id, ledgerWriter]);
+
+  useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
-      ['members', 'sessions'].includes(String(query.queryKey[0])) && query.queryKey[1] !== sessionId });
+      ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0]))
+      && query.queryKey[1] !== sessionId });
     setSignOutError('');
   }, [queryClient, sessionId]);
 
@@ -77,13 +94,50 @@ export function Shell() {
       checking={!state && access.isFetching} check={refetch} run={run} />;
   }
 
+  const actor = { memberId: identity.member.id, sessionId };
+
+  function updatePendingLedger() {
+    const pending = ledgerWriter.hasPending(actor.memberId);
+    setPendingLedgerActors(previous => {
+      const next = new Set(previous);
+      if (pending) next.add(actor.memberId);
+      else next.delete(actor.memberId);
+      return next;
+    });
+  }
+
+  async function writeLedger(path: string, method: 'POST' | 'PATCH' | 'DELETE', body: object,
+    onRetryConfirmed?: () => void) {
+    setRetryMessage(undefined);
+    try {
+      await run(() => ledgerWriter.write(path, method, body, actor, onRetryConfirmed));
+    } finally {
+      updatePendingLedger();
+    }
+  }
+
+  async function retryLedger() {
+    setRetryingLedger(true);
+    try {
+      if (!await run(() => ledgerWriter.retry(actor))) return;
+      setRetryMessage({ session: actor.sessionId, text: 'Previous ledger write confirmed.', tone: 'notice' });
+      await queryClient.invalidateQueries({ predicate: query =>
+        ['accounts', 'account', 'payees'].includes(String(query.queryKey[0])) && query.queryKey[1] === sessionId });
+    } catch (error) {
+      setRetryMessage({ session: actor.sessionId, text: describe(error), tone: 'error' });
+    } finally {
+      updatePendingLedger();
+      setRetryingLedger(false);
+    }
+  }
+
   async function signOut() {
     await run(() => request(`/sessions/${sessionId}`, 'DELETE', undefined, sessionId));
     await queryClient.resetQueries({ queryKey: ['access'], exact: true });
   }
 
   return <ConnectionContext value={{
-    identity, connected, lastResponse: state.serverTime, check: refetch, run, signOut, notifyFailure,
+    identity, connected, lastResponse: state.serverTime, check: refetch, run, writeLedger, signOut, notifyFailure,
   }}>
     <a className="skip" href="#content" onClick={event => {
       event.preventDefault();
@@ -99,6 +153,8 @@ export function Shell() {
         <header className="sidebar-title"><Brand /><p>{identity.household}</p></header>
         <nav aria-label="Main navigation">
           <Link to="/" activeOptions={{ exact: true }}>Status</Link>
+          <Link to="/accounts">Accounts</Link>
+          <Link to="/payees">Payees</Link>
           <Link to="/household">Household</Link>
           <Link to="/sessions">Sessions</Link>
         </nav>
@@ -115,6 +171,11 @@ export function Shell() {
       </aside>
       <main className="content" id="content" tabIndex={-1}>
         {!connected && <Notice tone="warning">Offline · read-only. You can view information already loaded in this tab. Reconnect to the home server to make changes.</Notice>}
+        {identity.member.role === 'ADMIN' && pendingLedgerActors.has(actor.memberId) && <Notice tone="warning">
+          The previous ledger write has an unknown outcome.{' '}
+          <Button disabled={!connected || retryingLedger} onClick={retryLedger}>Retry previous write</Button>
+        </Notice>}
+        {retryMessage?.session === sessionId && <Notice tone={retryMessage.tone}>{retryMessage.text}</Notice>}
         {signOutError && <Notice tone="error">{signOutError}</Notice>}
         <Outlet />
       </main>

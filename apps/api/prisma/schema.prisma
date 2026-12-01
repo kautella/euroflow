@@ -18,11 +18,33 @@ enum EmailPurpose {
   LOGIN
 }
 
+enum AccountType {
+  CASH
+  CHECKING
+  SAVINGS
+}
+
+enum TransactionKind {
+  STANDARD
+  ADJUSTMENT
+}
+
+enum ReconciliationStatus {
+  LOCKED
+  REOPENED
+}
+
 model Household {
-  id        Int      @id @default(1)
-  name      String
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  members   Member[]
+  id              Int              @id @default(1)
+  name            String
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  members         Member[]
+  accounts        Account[]
+  payees          Payee[]
+  transactions    Transaction[]
+  transfers       Transfer[]
+  reconciliations Reconciliation[]
+  mutations       Mutation[]
 }
 
 model Member {
@@ -84,4 +106,146 @@ model AuditEntry {
 model HouseholdSecret {
   name     String @id
   envelope String
+}
+
+model Account {
+  id                  String           @id @default(uuid()) @db.Uuid
+  householdId         Int              @default(1)
+  household           Household        @relation(fields: [householdId], references: [id])
+  name                String           @db.VarChar(120)
+  type                AccountType
+  currency            String           @db.VarChar(3)
+  openingBalanceCents Int              @default(0)
+  version             Int              @default(1)
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @db.Timestamptz(3)
+  transactions        Transaction[]
+  reconciliations     Reconciliation[]
+  transfersFrom       Transfer[]       @relation("TransferFrom")
+  transfersTo         Transfer[]       @relation("TransferTo")
+
+  @@index([householdId])
+}
+
+model Payee {
+  id           String             @id @default(uuid()) @db.Uuid
+  householdId  Int                @default(1)
+  household    Household          @relation(fields: [householdId], references: [id])
+  name         String             @db.VarChar(120)
+  version      Int                @default(1)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime           @updatedAt @db.Timestamptz(3)
+  transactions Transaction[]
+  splitLines   TransactionSplit[]
+
+  @@unique([householdId, name])
+  @@index([householdId])
+}
+
+model Transaction {
+  id               String            @id @default(uuid()) @db.Uuid
+  householdId      Int               @default(1)
+  household        Household         @relation(fields: [householdId], references: [id])
+  accountId        String            @db.Uuid
+  account          Account           @relation(fields: [accountId], references: [id])
+  payeeId          String?           @db.Uuid
+  payee            Payee?            @relation(fields: [payeeId], references: [id])
+  date             DateTime          @db.Date
+  amountCents      Int
+  currency         String            @db.VarChar(3)
+  memo             String?           @db.VarChar(500)
+  cleared          Boolean           @default(false)
+  kind             TransactionKind   @default(STANDARD)
+  transferId       String?           @db.Uuid
+  transfer         Transfer?         @relation(fields: [transferId], references: [id])
+  reconciliationId String?           @db.Uuid
+  reconciliation   Reconciliation?   @relation(fields: [reconciliationId], references: [id])
+  lockedAt         DateTime?         @db.Timestamptz(3)
+  version          Int               @default(1)
+  createdBy        String            @db.Uuid
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+  splits           TransactionSplit[]
+
+  @@index([householdId, date])
+  @@index([accountId, date])
+  @@index([transferId])
+  @@index([reconciliationId])
+}
+
+model TransactionSplit {
+  id            String      @id @default(uuid()) @db.Uuid
+  transactionId String      @db.Uuid
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  payeeId       String?     @db.Uuid
+  payee         Payee?      @relation(fields: [payeeId], references: [id])
+  amountCents   Int
+  memo          String?     @db.VarChar(280)
+
+  @@index([transactionId])
+}
+
+model Transfer {
+  id            String        @id @default(uuid()) @db.Uuid
+  householdId   Int           @default(1)
+  household     Household     @relation(fields: [householdId], references: [id])
+  fromAccountId String        @db.Uuid
+  fromAccount   Account       @relation("TransferFrom", fields: [fromAccountId], references: [id])
+  toAccountId   String        @db.Uuid
+  toAccount     Account       @relation("TransferTo", fields: [toAccountId], references: [id])
+  date          DateTime      @db.Date
+  amountCents   Int
+  currency      String        @db.VarChar(3)
+  memo          String?       @db.VarChar(500)
+  version       Int           @default(1)
+  createdBy     String        @db.Uuid
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
+  legs          Transaction[]
+
+  @@index([householdId, date])
+  @@index([fromAccountId])
+  @@index([toAccountId])
+}
+
+model Reconciliation {
+  id                    String               @id @default(uuid()) @db.Uuid
+  householdId           Int                  @default(1)
+  household             Household            @relation(fields: [householdId], references: [id])
+  accountId             String               @db.Uuid
+  account               Account              @relation(fields: [accountId], references: [id])
+  statementDate         DateTime             @db.Date
+  statementBalanceCents Int
+  openingBalanceCents   Int
+  clearedBalanceCents   Int
+  differenceCents       Int                  @default(0)
+  status                ReconciliationStatus @default(LOCKED)
+  lockedEntryCount      Int                  @default(0)
+  version               Int                  @default(1)
+  createdBy             String               @db.Uuid
+  createdAt             DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime             @updatedAt @db.Timestamptz(3)
+  reopenedAt            DateTime?            @db.Timestamptz(3)
+  reopenedBy            String?              @db.Uuid
+  entries               Transaction[]
+
+  @@index([householdId, statementDate])
+  @@index([accountId, statementDate])
+}
+
+model Mutation {
+  id          String    @id @default(uuid()) @db.Uuid
+  householdId Int       @default(1)
+  household   Household @relation(fields: [householdId], references: [id])
+  key         String    @db.VarChar(128)
+  actorId     String    @db.Uuid
+  method      String    @db.VarChar(8)
+  path        String    @db.VarChar(512)
+  fingerprint String    @db.VarChar(64)
+  status      Int
+  response    Json?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([householdId, key])
+  @@index([createdAt])
 }
