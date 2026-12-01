@@ -26,7 +26,8 @@ function Roster() {
   useEffect(() => { if (query.error) notifyFailure(query.error); }, [query.error, notifyFailure]);
 
   const rows = query.error instanceof RequestError && query.error.status < 500 ? undefined : query.data;
-  const admins = rows?.filter(member => member.enabled && member.role === 'ADMIN').length;
+  const verifiedAdmins = rows?.filter(member => member.emailVerified && member.enabled && member.role === 'ADMIN');
+  const lastAdminId = verifiedAdmins?.length === 1 ? verifiedAdmins[0].id : undefined;
 
   async function change(action: () => Promise<unknown>, feedback: string, completed?: () => void) {
     if (!connected || pending) return;
@@ -61,8 +62,7 @@ function Roster() {
       {rows ? <GridTable label="Household members" columns={admin
         ? ['Email', 'Role', 'Access', 'Added (UTC)', 'Actions'] : ['Email', 'Role', 'Added (UTC)']}>
         {rows.map(member => {
-          const lastAdmin = member.role === 'ADMIN' && member.enabled && admins === 1;
-          const blocked = !connected || pending || lastAdmin;
+          const blocked = !connected || pending || member.id === lastAdminId;
           return <tr key={member.id}>
             <th scope="row">{member.email}{member.id === identity.member.id && <small className="self">You</small>}</th>
             <td>{admin ? <Select value={member.role} disabled={blocked} aria-label={`Role for ${member.email}`}
@@ -82,6 +82,7 @@ function Roster() {
         })}
       </GridTable> : !query.error && <p className="muted">{connected ? 'Loading members…' : 'This tab has no member data to show.'}</p>}
     </Card>
+    {admin && lastAdminId && <p className="muted">Another enabled administrator must sign in once before the last verified administrator can be demoted or disabled.</p>}
     {admin && <Card title="Add a member">
       <p className="muted">Give someone access by email. They can sign in with a code sent to their inbox.</p>
       <form onSubmit={add}>

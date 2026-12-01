@@ -43,7 +43,7 @@ Read the captured code in [Mailpit](http://127.0.0.1:8025). The inbox binds to l
 
 ### Roles, sessions and read-only access
 
-Administrators add members, change roles, and disable or restore accounts. The server checks the current account and role for protected operations. The household must retain an enabled administrator. Disabling an account cancels its pending sign-in code and revokes its active sessions. Restoring it requires a new sign-in.
+Administrators add members, change roles, and disable or restore accounts. The server checks the current account and role for protected operations. The household must retain an enabled administrator who has verified their email by signing in. An invited administrator counts after their first successful sign-in. Disabling an account cancels its pending sign-in code and revokes its active sessions. Restoring it requires a new sign-in.
 
 Sessions last seven days. Use **Sessions** to revoke another session for your account or sign out the current device. When the home server is unavailable, the open tab can display data already loaded in memory. All edits require a live connection. Reloading or opening a new tab needs the server to load household data.
 

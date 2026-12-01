@@ -7,7 +7,7 @@ import { address, date, empty, reject, role, strict, uuid } from './http.js';
 import { cookieName, currentSession, lockMember, mailbox, record, serialize } from './repository.js';
 
 const fields = { id: true, email: true, role: true, enabled: true, createdAt: true } as const;
-const member = Type.Object({ id: uuid, email: address, role, enabled: Type.Boolean(), createdAt: date });
+const member = Type.Object({ id: uuid, email: address, role, enabled: Type.Boolean(), emailVerified: Type.Optional(Type.Boolean()), createdAt: date });
 const invite = Type.Object({ email: address, role }, strict);
 const change = Type.Union([
   Type.Object({ role }, strict),
@@ -32,7 +32,7 @@ export function memberRoutes(app: FastifyInstance, { db, origin }: AccessSetting
     if (!session) return reject(reply, 401, 'sign_in');
     return db.member.findMany({
       where: session.member.role === 'ADMIN' ? {} : { enabled: true },
-      select: fields,
+      select: { ...fields, emailVerified: session.member.role === 'ADMIN' },
       orderBy: { email: 'asc' },
     });
   });
@@ -61,13 +61,15 @@ export function memberRoutes(app: FastifyInstance, { db, origin }: AccessSetting
       if ('error' in caller) return caller;
       const id = await lockMember(tx, 'id', request.params.id);
       if (!id) return { status: 404, error: 'member_missing' };
-      const target = await tx.member.findUniqueOrThrow({ where: { id }, select: fields });
+      const target = await tx.member.findUniqueOrThrow({
+        where: { id }, select: { enabled: true, role: true, email: true, emailVerified: true },
+      });
       const update = request.body;
       const nextRole = 'role' in update ? update.role : target.role;
       const nextEnabled = 'enabled' in update ? update.enabled : target.enabled;
       if (nextRole === target.role && nextEnabled === target.enabled) return;
-      if (target.enabled && target.role === 'ADMIN' && (!nextEnabled || nextRole !== 'ADMIN')
-        && await tx.member.count({ where: { enabled: true, role: 'ADMIN' } }) === 1) {
+      if (target.emailVerified && target.enabled && target.role === 'ADMIN' && (!nextEnabled || nextRole !== 'ADMIN')
+        && await tx.member.count({ where: { enabled: true, role: 'ADMIN', emailVerified: true } }) === 1) {
         return { status: 409, error: 'last_admin' };
       }
       await tx.member.update({ where: { id }, data: update });

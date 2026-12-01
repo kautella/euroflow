@@ -118,6 +118,15 @@ test('one household, individual identities and revocable access', { timeout: 15_
   const membersUrl = '/api/members';
   assert.equal((await get(membersUrl)).statusCode, 401);
   assert.equal((await write('PATCH', `${membersUrl}/${administrator.member.id}`, { enabled: false }, adminCookie)).json().error, 'last_admin');
+  const successor = 'Successor@example.test';
+  const adminUrl = membersUrl + '/' + administrator.member.id;
+  assert.equal((await write('POST', membersUrl, { email: successor, role: 'ADMIN' }, adminCookie)).statusCode, 204);
+  const invitation = await send(successor);
+  for (const change of [{ enabled: false }, { role: 'MEMBER' }]) {
+    const response = await write('PATCH', adminUrl, change, adminCookie);
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error, 'last_admin');
+  }
   for (const email of [family.replace('@example.test', '@EXAMPLE.TEST'), unaffected, expiredAddress, exhaustedAddress]) {
     assert.equal((await write('POST', membersUrl, { email, role: 'MEMBER' }, adminCookie)).statusCode, 204);
   }
@@ -219,4 +228,10 @@ test('one household, individual identities and revocable access', { timeout: 15_
   assert.ok(await access(restored));
   await admin.loginSession.update({ where: { id: (await access(restored)).session.id }, data: { expiresAt: new Date(0) } });
   assert.equal(await access(restored), null);
+
+  const successorCookie = cookieFrom(await write('POST', '/api/login/verify', invitation));
+  const successorSession = (await access(successorCookie)).session.id;
+  assert.equal((await write('DELETE', '/api/sessions/' + successorSession, {}, successorCookie)).statusCode, 204);
+  assert.equal((await write('PATCH', adminUrl, { role: 'MEMBER' }, adminCookie)).statusCode, 204);
+  assert.equal((await access(adminCookie)).member.role, 'MEMBER');
 });

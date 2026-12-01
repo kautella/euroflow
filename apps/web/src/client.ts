@@ -15,7 +15,7 @@ export type AccessState = {
 };
 
 export type Member = {
-  id: string; email: string; role: Role; enabled: boolean; createdAt: string;
+  id: string; email: string; role: Role; enabled: boolean; emailVerified?: boolean; createdAt: string;
 };
 export type Session = { id: string; current: boolean; issuedAt: string; expiresAt: string };
 
@@ -55,7 +55,7 @@ const messages: Record<string, string> = {
   admin_required: 'An administrator must make this change.',
   member_exists: 'This email is already in the household. You can restore access from the member list.',
   member_missing: 'This account could not be found.',
-  last_admin: 'The household needs an enabled administrator.',
+  last_admin: 'Another enabled administrator must sign in once before you can make this change.',
   unavailable: 'The home server is unavailable. Check your connection before trying again.',
 };
 

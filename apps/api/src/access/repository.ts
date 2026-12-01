@@ -91,6 +91,7 @@ export function currentSession(db: DB, request: FastifyRequest, name: string) {
 }
 
 export async function openSession(db: DB, memberId: string, requestId: string) {
+  await db.member.updateMany({ where: { id: memberId, emailVerified: false }, data: { emailVerified: true } });
   const token = randomBytes(32).toString('hex');
   const session = await db.loginSession.create({
     data: { memberId, fingerprint: fingerprint(token), expiresAt: new Date(Date.now() + sessionLifetime * 1000) },
