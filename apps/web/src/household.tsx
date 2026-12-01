@@ -16,7 +16,8 @@ function Roster() {
   const admin = identity.member.role === 'ADMIN';
   const query = useQuery({
     queryKey: ['members', identity.session.id, identity.member.role],
-    queryFn: () => request<Member[]>('/members'), enabled: connected, networkMode: 'always', refetchInterval: 5000,
+    queryFn: () => request<Member[]>('/members', 'GET', undefined, identity.session.id),
+    enabled: connected, networkMode: 'always', refetchInterval: 5000,
   });
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Role>('MEMBER');

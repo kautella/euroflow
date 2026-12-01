@@ -20,7 +20,7 @@ export type Member = {
 export type Session = { id: string; current: boolean; issuedAt: string; expiresAt: string };
 
 export class RequestError extends Error {
-  constructor(public status: number, public reason: string) {
+  constructor(public status: number, public reason: string, public sessionId?: string) {
     super(reason);
   }
 }
@@ -38,9 +38,16 @@ export async function request<T>(path: string, method = 'GET', body?: object, se
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    throw new RequestError(response.status, payload?.error ?? 'unavailable');
+    throw new RequestError(response.status, payload?.error ?? 'unavailable', sessionId);
   }
   return response.status === 204 ? undefined as T : response.json();
+}
+
+// A rejection only invalidates the session the request was made under. A late
+// answer from an older tab must not clear a session signed in afterwards.
+export function sessionRejected(error: unknown, currentSessionId?: string) {
+  return error instanceof RequestError && error.status === 401
+    && (!error.sessionId || error.sessionId === currentSessionId);
 }
 
 export function linkFailed(error: unknown) {

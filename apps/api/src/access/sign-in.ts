@@ -69,7 +69,7 @@ export function signInRoutes(app: FastifyInstance, settings: AccessSettings) {
     }).catch(() => mailFailure(requestId));
   }
 
-  app.get('/access', { schema: { response: { 200: state } } }, async (request, reply) => {
+  app.get('/access', { schema: { response: { 200: state } } }, async request => {
     const session = await currentSession(db, request, cookie);
     if (session) {
       const { id, email, role, household } = session.member;
@@ -79,7 +79,6 @@ export function signInRoutes(app: FastifyInstance, settings: AccessSettings) {
         setupAvailable: false, mailAvailable: !!mail, serverTime: new Date(),
       };
     }
-    if (request.cookies[cookie]) reply.clearCookie(cookie, cookieOptions);
     const household = await db.household.findUnique({ where: { id: 1 }, select: { id: true } });
     return {
       phase: household ? 'login' : 'setup',

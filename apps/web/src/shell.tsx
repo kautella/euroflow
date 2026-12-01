@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet } from '@tanstack/react-router';
-import { describe, linkFailed, request, RequestError, roles } from './client';
+import { describe, linkFailed, request, RequestError, roles, sessionRejected } from './client';
 import type { AccessState } from './client';
 import { ConnectionContext, useConnection } from './connection';
 import { Enrollment } from './enrollment';
@@ -26,11 +26,25 @@ export function Shell() {
   const [lostAt, setLostAt] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState('');
+  const connected = access.isSuccess && access.dataUpdatedAt >= lostAt;
+  const state = access.data;
+  const identity = state?.identity;
+  const sessionId = identity?.session.id;
+
   const notifyFailure = useCallback((failure: unknown) => {
     if (linkFailed(failure)) setLostAt(Date.now());
+    if (sessionRejected(failure, sessionId)) {
+      // The server rejected this session: drop the signed-in view and its private
+      // cache now, even if the follow-up status check cannot reach the server.
+      queryClient.removeQueries({ predicate: query =>
+        ['members', 'sessions'].includes(String(query.queryKey[0])) });
+      queryClient.setQueryData<AccessState>(['access'], previous => previous && {
+        ...previous, phase: 'login', identity: null, setupAvailable: false,
+      });
+    }
     if (failure instanceof RequestError
       && (failure.status === 401 || failure.status === 403 || failure.reason === 'session_mismatch')) void refetch();
-  }, [refetch]);
+  }, [queryClient, refetch, sessionId]);
 
   useEffect(() => {
     const probe = () => { void refetch(); };
@@ -42,10 +56,6 @@ export function Shell() {
     };
   }, [refetch]);
 
-  const connected = access.isSuccess && access.dataUpdatedAt >= lostAt;
-  const state = access.data;
-  const identity = state?.identity;
-  const sessionId = identity?.session.id;
   useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
       ['members', 'sessions'].includes(String(query.queryKey[0])) && query.queryKey[1] !== sessionId });

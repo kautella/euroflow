@@ -8,7 +8,8 @@ import { Button, Card, GridTable, Heading, Notice, Pill, When } from './componen
 export function Sessions() {
   const { identity, connected, notifyFailure, run, signOut } = useConnection();
   const query = useQuery({
-    queryKey: ['sessions', identity.session.id], queryFn: () => request<Session[]>('/sessions'),
+    queryKey: ['sessions', identity.session.id],
+    queryFn: () => request<Session[]>('/sessions', 'GET', undefined, identity.session.id),
     enabled: connected, networkMode: 'always', refetchInterval: 5000,
   });
   const [busy, setBusy] = useState(false);

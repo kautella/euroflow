@@ -268,6 +268,10 @@ test('one household, individual identities and revocable access', { timeout: 15_
     method: 'DELETE', url, headers: { origin, cookie: guestCookie, 'x-euroflow-session': guest.session.id },
   })).statusCode, 204);
   assert.equal(await access(guestCookie), null);
+  const status = await get('/api/access', guestCookie);
+  assert.equal(status.statusCode, 200);
+  assert.equal(status.json().phase, 'login');
+  assert.equal(status.headers['set-cookie'], undefined);
   assert.ok(await access(restored));
   await admin.loginSession.update({ where: { id: (await access(restored)).session.id }, data: { expiresAt: new Date(0) } });
   assert.equal(await access(restored), null);
