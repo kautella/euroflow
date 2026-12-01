@@ -1,37 +1,30 @@
-import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createHashHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-600.css';
+import '@fontsource/inter/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
-import { readReadiness } from './readiness';
+import { Household } from './household';
+import { Sessions } from './sessions';
+import { Shell, Status } from './shell';
 import './style.css';
 
-function SystemStatus() {
-  const [status, setStatus] = useState<'checking' | 'ready' | 'unavailable'>('checking');
+const root = createRootRoute({ component: Shell });
+const routeTree = root.addChildren([
+  createRoute({ getParentRoute: () => root, path: '/', component: Status }),
+  createRoute({ getParentRoute: () => root, path: '/household', component: Household }),
+  createRoute({ getParentRoute: () => root, path: '/sessions', component: Sessions }),
+]);
+const router = createRouter({ routeTree, history: createHashHistory() });
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-  useEffect(() => {
-    if (status !== 'checking') return;
-    let active = true;
-    void readReadiness().then(result => { if (active) setStatus(result); });
-    return () => { active = false; };
-  }, [status]);
-
-  return (
-    <>
-      <header>Euroflow</header>
-      <main>
-        <h1>System status</h1>
-        <section aria-label="Readiness">
-          <div className="readout">
-            <h2>API and database</h2>
-            <span className="status" data-state={status} role="status">{status}</span>
-          </div>
-          <button disabled={status === 'checking'} onClick={() => setStatus('checking')}>
-            Check again
-          </button>
-        </section>
-      </main>
-    </>
-  );
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
 }
 
-createRoot(document.getElementById('root')!).render(<SystemStatus />);
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>,
+);

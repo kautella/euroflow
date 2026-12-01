@@ -1,4 +1,4 @@
-name: Foundation
+name: Euroflow
 on:
   push:
     branches: [main]
@@ -11,6 +11,23 @@ jobs:
   checks:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    env:
+      TEST_DB_ADMIN: postgresql://euroflow:fixture-admin@127.0.0.1:5432/euroflow_access_test
+      TEST_DB_RUNTIME: postgresql://euroflow_app:fixture-runtime@127.0.0.1:5432/euroflow_access_test
+    services:
+      db:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: euroflow_access_test
+          POSTGRES_USER: euroflow
+          POSTGRES_PASSWORD: fixture-admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U euroflow -d euroflow_access_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,21 +39,37 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Apply migrations in the PostgreSQL fixture
+        env:
+          DATABASE_URL: ${{ env.TEST_DB_ADMIN }}
+          POSTGRES_CONTAINER: ${{ job.services.db.id }}
+        run: |
+          docker exec -i -e APP_DB_PASSWORD=fixture-runtime "$POSTGRES_CONTAINER" \
+            psql -X -U euroflow -d euroflow_access_test -v ON_ERROR_STOP=1 --single-transaction \
+            < scripts/create-app-role.sql
+          npm run db:deploy
+      - run: npm run test:integration
       - run: npm run build
 
   compose:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     env:
-      COMPOSE_FILE: compose.yaml:.github/compose.ci.yaml
+      COMPOSE_FILE: compose.yaml:compose.development.yaml:.github/compose.ci.yaml
+      COMPOSE_PROFILES: development
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
       - name: Configure disposable database
         run: sh scripts/init-env.sh
       - name: Start from an empty volume
         run: docker compose up --build --wait --wait-timeout 120
       - name: Check web, API and migration history
         run: sh scripts/smoke-compose.sh
+      - name: Bootstrap through local SMTP
+        run: node scripts/smoke-access.mjs fresh
       - name: Check readiness during a database stall and recovery
         run: |
           address=$(docker compose port app 3000)
@@ -57,7 +90,7 @@ jobs:
         run: |
           migration_id() {
             docker compose exec -T db psql -U euroflow -d euroflow -Atc \
-              "SELECT id FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation'"
+              "SELECT id FROM _prisma_migrations ORDER BY migration_name"
           }
           original=$(migration_id)
           docker compose run --rm --no-deps provision
@@ -66,6 +99,7 @@ jobs:
           docker compose down
           docker compose up --wait --wait-timeout 120
           sh scripts/smoke-compose.sh
+          node scripts/smoke-access.mjs restart
           test "$(migration_id)" = "$original"
       - name: Show logs on failure
         if: failure()

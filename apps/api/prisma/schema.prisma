@@ -1,9 +1,86 @@
 generator client {
-  provider               = "prisma-client"
-  output                 = "../src/generated/prisma"
-  importFileExtension    = "js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "js"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum HouseholdRole {
+  ADMIN
+  MEMBER
+}
+
+enum EmailPurpose {
+  BOOTSTRAP
+  LOGIN
+}
+
+model Household {
+  id        Int      @id @default(1)
+  name      String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  members   Member[]
+}
+
+model Member {
+  id          String         @id @default(uuid()) @db.Uuid
+  email       String         @unique
+  role        HouseholdRole  @default(MEMBER)
+  enabled     Boolean        @default(true)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(3)
+  householdId Int            @default(1)
+  household   Household      @relation(fields: [householdId], references: [id])
+  sessions    LoginSession[]
+}
+
+model LoginSession {
+  id          String    @id @default(uuid()) @db.Uuid
+  fingerprint String    @unique
+  memberId    String    @db.Uuid
+  issuedAt    DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  member      Member    @relation(fields: [memberId], references: [id])
+
+  @@index([memberId, revokedAt])
+  @@index([expiresAt])
+}
+
+model EmailCode {
+  id        String       @id @default(uuid()) @db.Uuid
+  purpose   EmailPurpose
+  address   String
+  proof     String
+  failures  Int          @default(0)
+  expiresAt DateTime     @db.Timestamptz(3)
+
+  @@unique([purpose, address])
+  @@index([expiresAt])
+}
+
+model AuthWindow {
+  key      String   @id
+  attempts Int
+  endsAt   DateTime @db.Timestamptz(3)
+
+  @@index([endsAt])
+}
+
+model AuditEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String   @db.Uuid
+  requestId String   @db.Uuid
+  event     String
+  target    String
+  at        DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+}
+
+model HouseholdSecret {
+  name     String @id
+  envelope String
 }

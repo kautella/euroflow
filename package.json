@@ -17,6 +17,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm test --workspaces",
+    "test:integration": "npm run test:integration -w @euroflow/api",
     "build": "npm run build --workspaces",
     "start": "node apps/api/dist/server.js",
     "dev:web": "npm run dev -w @euroflow/web"

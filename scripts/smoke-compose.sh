@@ -12,6 +12,8 @@ ready=$(curl -fsS "$base/api/ready")
 printf '%s' "$health" | jq -e '.status == "ok"'
 printf '%s' "$ready" | jq -e '.status == "ready"'
 docker compose run --rm --no-deps migrate npm run db:status
-applied=$(docker compose exec -T db psql -U euroflow -d euroflow -Atc \
-  "SELECT count(*) FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation' AND finished_at IS NOT NULL AND rolled_back_at IS NULL")
-test "$applied" = 1
+for migration in 20261201000000_foundation 20261201010000_household; do
+  applied=$(docker compose exec -T db psql -U euroflow -d euroflow -Atc \
+    "SELECT count(*) FROM _prisma_migrations WHERE migration_name = '$migration' AND finished_at IS NOT NULL AND rolled_back_at IS NULL")
+  test "$applied" = 1
+done

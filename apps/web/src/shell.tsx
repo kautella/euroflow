@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, Outlet } from '@tanstack/react-router';
+import { describe, linkFailed, request, RequestError, roles } from './client';
+import type { AccessState } from './client';
+import { ConnectionContext, useConnection } from './connection';
+import { Enrollment } from './enrollment';
+import { Brand, Button, Card, Heading, Notice, Pill, Readout, Spinner, When } from './components';
+
+function Clock() {
+  const [now, setNow] = useState(() => new Date().toISOString());
+  useEffect(() => {
+    const clock = setInterval(() => setNow(new Date().toISOString()), 1000);
+    return () => clearInterval(clock);
+  }, []);
+  return <When value={now} zone />;
+}
+
+export function Shell() {
+  const queryClient = useQueryClient();
+  const access = useQuery({
+    queryKey: ['access'], queryFn: () => request<AccessState>('/access'),
+    networkMode: 'always', refetchInterval: 5000,
+  });
+  const { refetch } = access;
+  const [lostAt, setLostAt] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  const notifyFailure = useCallback((failure: unknown) => {
+    if (linkFailed(failure)) setLostAt(Date.now());
+    if (failure instanceof RequestError && (failure.status === 401 || failure.status === 403)) void refetch();
+  }, [refetch]);
+
+  useEffect(() => {
+    const probe = () => { void refetch(); };
+    window.addEventListener('online', probe);
+    window.addEventListener('offline', probe);
+    return () => {
+      window.removeEventListener('online', probe);
+      window.removeEventListener('offline', probe);
+    };
+  }, [refetch]);
+
+  const connected = access.isSuccess && access.dataUpdatedAt >= lostAt;
+  const state = access.data;
+  const identity = state?.identity;
+  const sessionId = identity?.session.id;
+  useEffect(() => {
+    queryClient.removeQueries({ predicate: query =>
+      ['members', 'sessions'].includes(String(query.queryKey[0])) && query.queryKey[1] !== sessionId });
+    setSignOutError('');
+  }, [queryClient, sessionId]);
+
+  async function run<T>(action: () => Promise<T>) {
+    if (!connected) throw new Error('Read-only');
+    try {
+      return await action();
+    } catch (failure) {
+      notifyFailure(failure);
+      throw failure;
+    }
+  }
+
+  if (!state || !identity || !sessionId) {
+    return <Enrollment key={state?.phase} state={state} connected={connected}
+      checking={!state && access.isFetching} check={refetch} run={run} />;
+  }
+
+  async function signOut() {
+    await run(() => request(`/sessions/${sessionId}`, 'DELETE'));
+    await queryClient.resetQueries({ queryKey: ['access'], exact: true });
+  }
+
+  return <ConnectionContext value={{
+    identity, connected, lastResponse: state.serverTime, check: refetch, run, signOut, notifyFailure,
+  }}>
+    <a className="skip" href="#content" onClick={event => {
+      event.preventDefault();
+      document.getElementById('content')?.focus();
+    }}>Skip to content</a>
+    <div className="terminal-bar">
+      <span className="endpoint">EUROFLOW / {window.location.host}</span>
+      <span role="status"><Pill tone={connected ? 'ok' : 'warn'}>{connected ? 'LAN connected' : 'Offline · read-only'}</Pill></span>
+      <span className="clock"><Clock /></span>
+    </div>
+    <div className="workspace">
+      <aside className="sidebar">
+        <header className="sidebar-title"><Brand /><p>{identity.household}</p></header>
+        <nav aria-label="Main navigation">
+          <Link to="/" activeOptions={{ exact: true }}>Status</Link>
+          <Link to="/household">Household</Link>
+          <Link to="/sessions">Sessions</Link>
+        </nav>
+        <div className="sidebar-account">
+          <span className="path">Signed in</span>
+          <span>{identity.member.email}</span>
+          <span>{roles[identity.member.role]}</span>
+          <Button disabled={!connected || signingOut} onClick={async () => {
+            setSigningOut(true);
+            setSignOutError('');
+            try { await signOut(); } catch (error) { setSignOutError(describe(error)); } finally { setSigningOut(false); }
+          }}>{signingOut && <Spinner />}Sign out</Button>
+        </div>
+      </aside>
+      <main className="content" id="content" tabIndex={-1}>
+        {!connected && <Notice tone="warning">Offline · read-only. You can view information already loaded in this tab. Reconnect to the home server to make changes.</Notice>}
+        {signOutError && <Notice tone="error">{signOutError}</Notice>}
+        <Outlet />
+      </main>
+    </div>
+  </ConnectionContext>;
+}
+
+export function Status() {
+  const { connected, identity, lastResponse, check } = useConnection();
+  const [checking, setChecking] = useState(false);
+  return <>
+    <Heading path="Status" title="Home server" action={<Button disabled={checking} onClick={async () => {
+      setChecking(true);
+      try { await check(); } finally { setChecking(false); }
+    }}>{checking && <Spinner />}Check connection</Button>} />
+    <div className="status-cards">
+      <Card title="Connection">
+        <dl className="readout">
+          <Readout label="Access">{connected ? 'LAN connected' : 'Read-only'}</Readout>
+          <Readout label="Host">{window.location.host}</Readout>
+          <Readout label="Last response"><When value={lastResponse} zone /></Readout>
+        </dl>
+      </Card>
+      <Card title="Current session">
+        <dl className="readout">
+          <Readout label="Household">{identity.household}</Readout>
+          <Readout label="Role">{roles[identity.member.role]}</Readout>
+          <Readout label="Expires"><When value={identity.session.expiresAt} zone /></Readout>
+        </dl>
+      </Card>
+    </div>
+  </>;
+}
