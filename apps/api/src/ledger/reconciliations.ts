@@ -3,7 +3,7 @@ import type { Static } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import type { LedgerSettings } from './http.js';
 import { day, id, money, Problem, strict, version, write } from './http.js';
-import { audit, isoDay, lockAccount, parseDay, reconciliationView } from './shared.js';
+import { audit, isoDay, latestLockedStatement, lockAccount, parseDay, reconciliationView } from './shared.js';
 
 const create = Type.Object({
   accountId: id,
@@ -20,10 +20,7 @@ export function reconciliationRoutes(app: FastifyInstance, settings: LedgerSetti
     const body = request.body;
     const account = await lockAccount(tx, auth.householdId, body.accountId);
     const statementDate = parseDay(body.statementDate);
-    const latest = await tx.reconciliation.findFirst({
-      where: { accountId: account.id, householdId: auth.householdId, status: 'LOCKED' },
-      orderBy: { statementDate: 'desc' },
-    });
+    const latest = await latestLockedStatement(tx, account.id);
     if (latest && statementDate <= latest.statementDate) {
       throw new Problem(409, 'reconciliation_order', { latestStatementDate: isoDay(latest.statementDate) });
     }
@@ -95,6 +92,10 @@ export function reconciliationRoutes(app: FastifyInstance, settings: LedgerSetti
       throw new Problem(409, 'stale_record', { version: current.version });
     }
     if (current.status === 'REOPENED') throw new Problem(409, 'already_reopened');
+    const latest = await latestLockedStatement(tx, current.accountId);
+    if (latest && latest.id !== current.id) {
+      throw new Problem(409, 'reopen_order', { latestStatementDate: isoDay(latest.statementDate) });
+    }
     await tx.transaction.updateMany({
       where: { reconciliationId: current.id },
       data: { reconciliationId: null, lockedAt: null, version: { increment: 1 } },

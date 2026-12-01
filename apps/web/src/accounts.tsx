@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import {
-  describe, money, parseMoney, request, RequestError, today, writeKey,
+  describe, money, parseMoney, request, RequestError, today,
 } from './client';
 import type {
   Account, AccountType, Entry, Payee, Reconciliation, Register,
@@ -37,7 +37,7 @@ export function Accounts() {
 }
 
 function AccountList() {
-  const { identity, connected, run, notifyFailure } = useConnection();
+  const { identity, connected, writeLedger, notifyFailure } = useConnection();
   const admin = identity.member.role === 'ADMIN';
   const query = useQuery({
     queryKey: ['accounts', identity.session.id],
@@ -46,7 +46,6 @@ function AccountList() {
   });
   const [name, setName] = useState('');
   const [type, setType] = useState<AccountType>('CHECKING');
-  const [currency, setCurrency] = useState('EUR');
   const [opening, setOpening] = useState('0.00');
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: 'error' | 'notice' }>();
@@ -65,11 +64,12 @@ function AccountList() {
     setPending(true);
     setMessage(undefined);
     try {
-      await run(() => request('/accounts', 'POST', {
-        name: name.trim(), type, currency: currency.trim().toUpperCase(), openingBalanceCents,
-      }, identity.session.id, writeKey()));
-      setName('');
-      setOpening('0.00');
+      const reset = () => {
+        setName('');
+        setOpening('0.00');
+      };
+      await writeLedger('/accounts', 'POST', { name: name.trim(), type, currency: 'EUR', openingBalanceCents }, reset);
+      reset();
       setMessage({ text: 'Account created.', tone: 'notice' });
       await query.refetch();
     } catch (error) {
@@ -112,8 +112,7 @@ function AccountList() {
             </Select>
           </Field>
           <Field id="account-currency" label="ISO currency">
-            <Input id="account-currency" required pattern="[A-Za-z]{3}" maxLength={3} value={currency}
-              onChange={event => setCurrency(event.target.value.toUpperCase())} />
+            <Input id="account-currency" value="EUR" readOnly />
           </Field>
           <Field id="account-opening" label="Opening balance">
             <Input id="account-opening" required inputMode="decimal" value={opening}
@@ -135,7 +134,7 @@ export function AccountRegister() {
 }
 
 function RegisterBody({ accountId }: { accountId: string }) {
-  const { identity, connected, run, notifyFailure } = useConnection();
+  const { identity, connected, writeLedger, notifyFailure } = useConnection();
   const admin = identity.member.role === 'ADMIN';
   const session = identity.session.id;
   const register = useQuery({
@@ -172,12 +171,14 @@ function RegisterBody({ accountId }: { accountId: string }) {
   const [transferDate, setTransferDate] = useState(today);
   const [transferAmount, setTransferAmount] = useState('');
   const [transferMemo, setTransferMemo] = useState('');
-  const [transferCleared, setTransferCleared] = useState(false);
+  const [fromCleared, setFromCleared] = useState(false);
+  const [toCleared, setToCleared] = useState(false);
   const [editingTransfer, setEditingTransfer] = useState<Entry | null>(null);
   const [transferEditDate, setTransferEditDate] = useState(today);
   const [transferEditAmount, setTransferEditAmount] = useState('');
   const [transferEditMemo, setTransferEditMemo] = useState('');
-  const [transferEditCleared, setTransferEditCleared] = useState(false);
+  const [editFromCleared, setEditFromCleared] = useState(false);
+  const [editToCleared, setEditToCleared] = useState(false);
 
   const [statementDate, setStatementDate] = useState(today);
   const [statementBalance, setStatementBalance] = useState('');
@@ -190,9 +191,6 @@ function RegisterBody({ accountId }: { accountId: string }) {
   useEffect(() => { if (register.error) notifyFailure(register.error); }, [register.error, notifyFailure]);
   useEffect(() => { if (accounts.error) notifyFailure(accounts.error); }, [accounts.error, notifyFailure]);
   useEffect(() => { if (payees.error) notifyFailure(payees.error); }, [payees.error, notifyFailure]);
-  useEffect(() => {
-    if (register.data) setStatementBalance(centsInput(register.data.account.clearedBalanceCents));
-  }, [register.data?.account.id, register.data?.account.clearedBalanceCents]);
 
   const data = register.data;
   const account = data?.account;
@@ -208,12 +206,13 @@ function RegisterBody({ accountId }: { accountId: string }) {
   const splitSum = splitCents.reduce<number>((total, value) => total + (value ?? 0), 0);
   const splitRemaining = signedAmount === null ? null : signedAmount - splitSum;
 
-  async function act(action: () => Promise<unknown>, feedback: string, after?: () => void) {
+  async function act(path: string, method: 'POST' | 'PATCH' | 'DELETE', body: object,
+    feedback: string, after?: () => void) {
     if (!connected || pending) return;
     setPending(true);
     setMessage(undefined);
     try {
-      await run(action);
+      await writeLedger(path, method, body, after);
       after?.();
       setMessage({ text: feedback, tone: 'notice' });
       await Promise.all([register.refetch(), accounts.refetch(), payees.refetch()]);
@@ -306,9 +305,9 @@ function RegisterBody({ accountId }: { accountId: string }) {
         ...(splitLines ? { splits: splitLines } : editing.splits.length > 0 ? { splits: null } : {}),
       }
       : { ...base, accountId, ...(splitLines ? { splits: splitLines } : {}) };
-    await act(() => request(editing ? `/transactions/${editing.id}` : '/transactions',
-      editing ? 'PATCH' : 'POST', body, session, writeKey()),
-    editing ? 'Entry updated.' : 'Entry added.', resetTransaction);
+    await act(editing ? `/transactions/${editing.id}` : '/transactions',
+      editing ? 'PATCH' : 'POST', body,
+      editing ? 'Entry updated.' : 'Entry added.', resetTransaction);
   }
 
   function beginTransferEdit(entry: Entry) {
@@ -319,7 +318,8 @@ function RegisterBody({ accountId }: { accountId: string }) {
     setTransferEditDate(transfer.date);
     setTransferEditAmount(centsInput(transfer.amountCents));
     setTransferEditMemo(transfer.memo ?? '');
-    setTransferEditCleared(transfer.cleared);
+    setEditFromCleared(transfer.fromCleared);
+    setEditToCleared(transfer.toCleared);
     document.getElementById('transfer-form')?.scrollIntoView({ block: 'start' });
   }
 
@@ -332,13 +332,14 @@ function RegisterBody({ accountId }: { accountId: string }) {
         return;
       }
       const transfer = editingTransfer.transfer;
-      await act(() => request(`/transfers/${transfer.id}`, 'PATCH', {
+      await act(`/transfers/${transfer.id}`, 'PATCH', {
         version: transfer.version,
         date: transferEditDate,
         amountCents: cents,
         memo: transferEditMemo.trim() || null,
-        cleared: transferEditCleared,
-      }, session, writeKey()), 'Transfer updated.', () => {
+        fromCleared: editFromCleared,
+        toCleared: editToCleared,
+      }, 'Transfer updated.', () => {
         setEditingTransfer(null);
         setTransferEditMemo('');
       });
@@ -355,17 +356,19 @@ function RegisterBody({ accountId }: { accountId: string }) {
     }
     const from = transferDirection === 'from' ? accountId : transferAccount;
     const to = transferDirection === 'from' ? transferAccount : accountId;
-    await act(() => request('/transfers', 'POST', {
+    await act('/transfers', 'POST', {
       fromAccountId: from,
       toAccountId: to,
       date: transferDate,
       amountCents: cents,
       memo: transferMemo.trim() || null,
-      cleared: transferCleared,
-    }, session, writeKey()), 'Transfer created.', () => {
+      fromCleared,
+      toCleared,
+    }, 'Transfer created.', () => {
       setTransferAmount('');
       setTransferMemo('');
-      setTransferCleared(false);
+      setFromCleared(false);
+      setToCleared(false);
     });
   }
 
@@ -377,9 +380,9 @@ function RegisterBody({ accountId }: { accountId: string }) {
       return;
     }
     setMismatch(undefined);
-    await act(() => request('/reconciliations', 'POST', {
+    await act('/reconciliations', 'POST', {
       accountId, statementDate, statementBalanceCents: cents,
-    }, session, writeKey()), 'Reconciliation locked the cleared entries through the statement date.');
+    }, 'Reconciliation locked the cleared entries through the statement date.');
   }
 
   async function postAdjustment(event: FormEvent<HTMLFormElement>) {
@@ -393,9 +396,9 @@ function RegisterBody({ accountId }: { accountId: string }) {
       setMessage({ text: 'Write a reason for the adjustment.', tone: 'error' });
       return;
     }
-    await act(() => request(`/accounts/${accountId}/adjustments`, 'POST', {
+    await act(`/accounts/${accountId}/adjustments`, 'POST', {
       date: statementDate, amountCents: cents, memo: adjustmentMemo.trim(),
-    }, session, writeKey()), 'Adjustment posted. Reconcile again to lock the statement.', () => {
+    }, 'Adjustment posted. Reconcile again to lock the statement.', () => {
       setMismatch(undefined);
       setAdjustmentMemo('');
     });
@@ -409,8 +412,13 @@ function RegisterBody({ accountId }: { accountId: string }) {
     </>;
   }
 
+  const editedTransfer = editingTransfer?.transfer;
+  const sharedTransferLocked = editedTransfer?.fromLocked || editedTransfer?.toLocked;
+  const latestLocked = data.reconciliations.find(record => record.status === 'LOCKED');
   const lockedCount = data.entries.filter(entry => entry.locked).length;
   const clearedEntries = data.entries.filter(entry => entry.cleared);
+  const statementClearedCents = clearedEntries.reduce((total, entry) =>
+    entry.date <= statementDate ? total + entry.amountCents : total, data.account.openingBalanceCents);
   const canAdd = admin && otherAccounts.length > 0;
 
   return <>
@@ -502,22 +510,24 @@ function RegisterBody({ accountId }: { accountId: string }) {
     </Card>}
 
     {admin && <Card title={editingTransfer ? 'Edit transfer' : 'Transfer between accounts'}>
-      {editingTransfer?.transfer ? <form id="transfer-form" onSubmit={submitTransfer}>
+      {editedTransfer ? <form id="transfer-form" onSubmit={submitTransfer}>
         <fieldset className="form-grid" disabled={!connected || pending}>
           <Field id="transfer-edit-date" label="Date">
-            <Input id="transfer-edit-date" type="date" required value={transferEditDate}
+            <Input id="transfer-edit-date" type="date" required disabled={sharedTransferLocked} value={transferEditDate}
               onChange={event => setTransferEditDate(event.target.value)} />
           </Field>
           <Field id="transfer-edit-amount" label={`Amount (${account!.currency})`}>
-            <Input id="transfer-edit-amount" required inputMode="decimal" value={transferEditAmount}
+            <Input id="transfer-edit-amount" required inputMode="decimal" disabled={sharedTransferLocked} value={transferEditAmount}
               onChange={event => setTransferEditAmount(event.target.value)} />
           </Field>
           <Field id="transfer-edit-memo" label="Memo">
-            <Input id="transfer-edit-memo" maxLength={500} value={transferEditMemo}
+            <Input id="transfer-edit-memo" maxLength={500} disabled={sharedTransferLocked} value={transferEditMemo}
               onChange={event => setTransferEditMemo(event.target.value)} />
           </Field>
-          <label className="choice"><input type="checkbox" checked={transferEditCleared}
-            onChange={event => setTransferEditCleared(event.target.checked)} />Cleared</label>
+          <label className="choice"><input type="checkbox" checked={editFromCleared} disabled={editedTransfer.fromLocked}
+            onChange={event => setEditFromCleared(event.target.checked)} />Cleared in sending account</label>
+          <label className="choice"><input type="checkbox" checked={editToCleared} disabled={editedTransfer.toLocked}
+            onChange={event => setEditToCleared(event.target.checked)} />Cleared in receiving account</label>
           <div className="buttons">
             <Button type="submit" appearance="primary">{pending && <Spinner />}Save transfer</Button>
             <Button onClick={() => setEditingTransfer(null)}>Cancel edit</Button>
@@ -543,8 +553,10 @@ function RegisterBody({ accountId }: { accountId: string }) {
           <Field id="transfer-memo" label="Memo">
             <Input id="transfer-memo" maxLength={500} value={transferMemo} onChange={event => setTransferMemo(event.target.value)} />
           </Field>
-          <label className="choice"><input type="checkbox" checked={transferCleared}
-            onChange={event => setTransferCleared(event.target.checked)} />Cleared</label>
+          <label className="choice"><input type="checkbox" checked={fromCleared}
+            onChange={event => setFromCleared(event.target.checked)} />Cleared in sending account</label>
+          <label className="choice"><input type="checkbox" checked={toCleared}
+            onChange={event => setToCleared(event.target.checked)} />Cleared in receiving account</label>
           <Button type="submit" appearance="primary">{pending && <Spinner />}Create transfer</Button>
         </fieldset>
       </form> : <p className="muted">Add another account in the same currency before recording a transfer.</p>}
@@ -561,8 +573,16 @@ function RegisterBody({ accountId }: { accountId: string }) {
               : null;
             return <tr key={entry.id}>
               <th scope="row">{entry.date}</th>
-              <td>{entry.splits.length > 0 ? `Split · ${entry.splits.length} lines` : entry.payee?.name
-                ?? (entry.transfer ? `Transfer · ${transferName}` : '—')}</td>
+              <td>{entry.payee?.name ?? (entry.transfer ? `Transfer · ${transferName}` : null)}
+                {entry.splits.length > 0 ? <details>
+                  <summary>{entry.splits.length} split lines</summary>
+                  <ul>{entry.splits.map(line => <li key={line.id}>
+                    <span className="money">{money(line.amountCents, entry.currency)}</span>
+                    {line.payee && <> · {line.payee.name}</>}
+                    {line.memo && <> · {line.memo}</>}
+                  </li>)}</ul>
+                </details> : !entry.payee && !entry.transfer && '—'}
+              </td>
               <td>{entry.memo ?? (entry.kind === 'ADJUSTMENT' ? 'Reconciliation adjustment' : '—')}</td>
               <td className={entry.amountCents < 0 ? 'numeric negative' : 'numeric positive'}>
                 {money(entry.amountCents, entry.currency)}
@@ -574,11 +594,13 @@ function RegisterBody({ accountId }: { accountId: string }) {
                 {entry.transfer && <Pill tone="idle">Transfer</Pill>}
               </div></td>
               <td><div className="buttons">
-                <Button disabled={!admin || !connected || pending || entry.locked} onClick={() => beginEdit(entry)}>
+                <Button disabled={!admin || !connected || pending
+                  || (entry.transfer ? entry.transfer.fromLocked && entry.transfer.toLocked : entry.locked)}
+                  onClick={() => beginEdit(entry)}>
                   {entry.transfer ? 'Edit transfer' : 'Edit'}
                 </Button>
-                <Button appearance="quiet" disabled={!admin || !connected || pending || entry.locked}
-                  onClick={() => setDeleting(entry)}>Delete</Button>
+                <Button appearance="quiet" disabled={!admin || !connected || pending || entry.locked
+                  || entry.transfer?.fromLocked || entry.transfer?.toLocked} onClick={() => setDeleting(entry)}>Delete</Button>
               </div></td>
             </tr>;
           })}
@@ -591,18 +613,24 @@ function RegisterBody({ accountId }: { accountId: string }) {
           <fieldset className="form-grid" disabled={!connected || pending}>
             <Field id="statement-date" label="Statement date">
               <Input id="statement-date" type="date" required value={statementDate}
-                onChange={event => setStatementDate(event.target.value)} />
+                onChange={event => {
+                  setStatementDate(event.target.value);
+                  setMismatch(undefined);
+                }} />
             </Field>
             <Field id="statement-balance" label={`Statement closing balance (${account!.currency})`}>
               <Input id="statement-balance" required inputMode="decimal" value={statementBalance}
-                onChange={event => setStatementBalance(event.target.value)} />
+                onChange={event => {
+                  setStatementBalance(event.target.value);
+                  setMismatch(undefined);
+                }} />
             </Field>
             <Button type="submit" appearance="primary">{pending && <Spinner />}Reconcile</Button>
           </fieldset>
         </form>
         <div>
           <dl className="readout">
-            <div><dt>Cleared now</dt><dd className="money">{money(account!.clearedBalanceCents, account!.currency)}</dd></div>
+            <div><dt>Cleared through statement date</dt><dd className="money">{money(statementClearedCents, account!.currency)}</dd></div>
             <div><dt>Uncleared entries</dt><dd>{data.entries.filter(entry => !entry.cleared).length}</dd></div>
           </dl>
           <p className="muted">Reconciliation locks every cleared entry dated on or before the statement date. The cleared total must match the statement closing balance exactly.</p>
@@ -635,7 +663,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
           <td className="numeric">{money(record.clearedBalanceCents, account!.currency)}</td>
           <td><Pill tone={record.status === 'LOCKED' ? 'ok' : 'idle'}>{record.status === 'LOCKED' ? 'Locked' : 'Reopened'}</Pill></td>
           <td className="numeric">{record.lockedEntryCount}</td>
-          <td><Button disabled={!connected || pending || record.status === 'REOPENED'}
+          <td><Button disabled={!connected || pending || record.id !== latestLocked?.id}
             onClick={() => setReopening(record)}>Reopen</Button></td>
         </tr>)}
       </GridTable>}
@@ -651,9 +679,9 @@ function RegisterBody({ accountId }: { accountId: string }) {
         <Button onClick={() => setDeleting(undefined)}>Cancel</Button>
         <Button appearance="danger" disabled={!connected || pending} onClick={() => {
           const target = deleting;
-          void act(() => request(target.transfer ? `/transfers/${target.transfer.id}` : `/transactions/${target.id}`,
-            'DELETE', { version: target.transfer ? target.transfer.version : target.version }, session, writeKey()),
-          'Entry deleted.', () => setDeleting(undefined));
+          void act(target.transfer ? `/transfers/${target.transfer.id}` : `/transactions/${target.id}`,
+            'DELETE', { version: target.transfer ? target.transfer.version : target.version },
+            'Entry deleted.', () => setDeleting(undefined));
         }}>Delete</Button>
       </div>
     </Confirm>}
@@ -664,8 +692,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
         <Button onClick={() => setReopening(undefined)}>Cancel</Button>
         <Button appearance="danger" disabled={!connected || pending} onClick={() => {
           const target = reopening;
-          void act(() => request(`/reconciliations/${target.id}/reopen`, 'POST', { version: target.version },
-            session, writeKey()), 'Reconciliation reopened.', () => setReopening(undefined));
+          void act(`/reconciliations/${target.id}/reopen`, 'POST', { version: target.version }, 'Reconciliation reopened.', () => setReopening(undefined));
         }}>Reopen</Button>
       </div>
     </Confirm>}

@@ -7,6 +7,7 @@ type Connection = {
   lastResponse: string;
   check: () => Promise<unknown>;
   run: <T>(action: () => Promise<T>) => Promise<T>;
+  writeLedger: (path: string, method: 'POST' | 'PATCH' | 'DELETE', body: object, onRetryConfirmed?: () => void) => Promise<void>;
   signOut: () => Promise<void>;
   notifyFailure: (failure: unknown) => void;
 };

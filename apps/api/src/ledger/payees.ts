@@ -1,6 +1,7 @@
 import { Type } from '@sinclair/typebox';
 import type { Static } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
+import { Prisma } from '../generated/prisma/client.js';
 import type { LedgerSettings } from './http.js';
 import { id, name, Problem, read, strict, version, write } from './http.js';
 import { audit, lockPayee, payeeView, trimmed } from './shared.js';
@@ -9,6 +10,13 @@ const create = Type.Object({ name }, strict);
 const change = Type.Object({ version, name }, strict);
 const remove = Type.Object({ version }, strict);
 const params = Type.Object({ id }, strict);
+
+function payeeConflict(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    throw new Problem(409, 'payee_exists');
+  }
+  throw error;
+}
 
 export function payeeRoutes(app: FastifyInstance, settings: LedgerSettings) {
   app.get('/payees', async (request, reply) => read(settings, request, reply, async (db, auth) => {
@@ -23,13 +31,9 @@ export function payeeRoutes(app: FastifyInstance, settings: LedgerSettings) {
     schema: { body: create },
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
     const label = trimmed(request.body.name);
-    const existing = await tx.payee.findFirst({
-      where: { householdId: auth.householdId, name: label }, select: { id: true },
-    });
-    if (existing) throw new Problem(409, 'payee_exists');
     const payee = await tx.payee.create({
       data: { householdId: auth.householdId, name: label },
-    });
+    }).catch(payeeConflict);
     await audit(tx, request.id, auth.memberId, 'payee.created', payee.id);
     return { status: 201, body: payeeView(payee) };
   }));
@@ -42,14 +46,10 @@ export function payeeRoutes(app: FastifyInstance, settings: LedgerSettings) {
       throw new Problem(409, 'stale_record', { version: current.version });
     }
     const label = trimmed(request.body.name);
-    const duplicate = await tx.payee.findFirst({
-      where: { householdId: auth.householdId, name: label, id: { not: current.id } }, select: { id: true },
-    });
-    if (duplicate) throw new Problem(409, 'payee_exists');
     const payee = await tx.payee.update({
       where: { id: current.id },
       data: { name: label, version: { increment: 1 } },
-    });
+    }).catch(payeeConflict);
     await audit(tx, request.id, auth.memberId, 'payee.updated', payee.id);
     return { status: 200, body: payeeView(payee) };
   }));

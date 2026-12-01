@@ -28,7 +28,8 @@ export type Account = {
 export type Payee = { id: string; name: string; version: number; createdAt: string; updatedAt: string };
 export type Transfer = {
   id: string; fromAccountId: string; toAccountId: string; date: string; amountCents: number;
-  currency: string; memo: string | null; cleared: boolean; version: number; createdAt: string; updatedAt: string;
+  currency: string; memo: string | null; fromCleared: boolean; toCleared: boolean;
+  fromLocked: boolean; toLocked: boolean; version: number; createdAt: string; updatedAt: string;
 };
 export type Split = {
   id: string; amountCents: number; memo: string | null; payee: { id: string; name: string } | null;
@@ -55,12 +56,17 @@ export class RequestError extends Error {
   }
 }
 
-export function writeKey() {
+function writeKey() {
   return globalThis.crypto?.randomUUID?.()
     ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object, sessionId?: string,
+  key?: string): Promise<T> {
+  return sendRequest(path, method, body === undefined ? undefined : JSON.stringify(body), sessionId, key);
+}
+
+async function sendRequest<T>(path: string, method: string, body?: string, sessionId?: string,
   key?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (sessionId) headers['X-Euroflow-Session'] = sessionId;
@@ -71,7 +77,7 @@ export async function request<T>(path: string, method = 'GET', body?: object, se
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
     ...(Object.keys(headers).length ? { headers } : {}),
-    ...(method === 'GET' || body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(method === 'GET' || body === undefined ? {} : { body }),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
@@ -79,6 +85,64 @@ export async function request<T>(path: string, method = 'GET', body?: object, se
       payload && typeof payload === 'object' ? payload : undefined);
   }
   return response.status === 204 ? undefined as T : response.json();
+}
+
+type LedgerMethod = 'POST' | 'PATCH' | 'DELETE';
+type LedgerWrite = {
+  path: string; method: LedgerMethod; body: string; session: string; key: string; onRetryConfirmed?: () => void;
+};
+
+export function createLedgerWriter() {
+  let pending: LedgerWrite | undefined;
+  let sending = false;
+  let uncertain = false;
+
+  async function send(operation: LedgerWrite) {
+    if (sending) throw new RequestError(409, 'write_in_progress');
+    sending = true;
+    pending = operation;
+    try {
+      await sendRequest(operation.path, operation.method, operation.body, operation.session, operation.key);
+      pending = undefined;
+    } catch (error) {
+      const sessionRejected = error instanceof RequestError
+        && (error.status === 401 || error.status === 403 || error.reason === 'session_mismatch');
+      if (linkFailed(error) || (uncertain && sessionRejected)) {
+        uncertain = true;
+      } else {
+        pending = undefined;
+      }
+      throw error;
+    } finally {
+      sending = false;
+      if (!pending) uncertain = false;
+    }
+  }
+
+  return {
+    hasPending(session: string) {
+      return uncertain && pending?.session === session;
+    },
+    async write(path: string, method: LedgerMethod, body: object, session: string, onRetryConfirmed?: () => void) {
+      if (sending) throw new RequestError(409, 'write_in_progress');
+      const serialized = JSON.stringify(body);
+      if (pending?.session === session) {
+        if (pending.path !== path || pending.method !== method || pending.body !== serialized) {
+          throw new RequestError(409, 'write_pending');
+        }
+        return send(pending);
+      }
+      uncertain = false;
+      return send({ path, method, body: serialized, session, key: writeKey(), onRetryConfirmed });
+    },
+    async retry(session: string) {
+      if (!uncertain || pending?.session !== session || sending) return false;
+      const operation = pending;
+      await send(operation);
+      operation.onRetryConfirmed?.();
+      return true;
+    },
+  };
 }
 
 // A rejection only invalidates the session the request was made under. A late
@@ -118,6 +182,10 @@ const messages: Record<string, string> = {
   payee_exists: 'A payee with this name already exists.',
   payee_in_use: 'This payee is used by entries and cannot be deleted.',
   entry_missing: 'This entry no longer exists.',
+  statement_locked: 'This cleared date is covered by a locked statement. Reopen that statement to make the change.',
+  reopen_order: 'Reopen the latest locked statement first.',
+  write_pending: 'Retry the previous write before submitting another change.',
+  write_in_progress: 'A ledger write is still in progress.',
   entry_locked: 'This entry is locked by a reconciliation. Reopen the reconciliation to change it.',
   transfer_entry: 'This is one side of a transfer. Edit the transfer instead.',
   transfer_missing: 'This transfer no longer exists.',
@@ -142,7 +210,9 @@ export function money(cents: number, currency = 'EUR') {
 }
 
 export function parseMoney(text: string): number | null {
-  const cleaned = text.trim().replace(/[\s,]/g, '');
+  const value = text.trim();
+  const cleaned = /^-?\d+,\d{1,2}$/.test(value) ? value.replace(',', '.')
+    : /^-?\d{1,3}(,\d{3})+\.\d{1,2}$/.test(value) ? value.replaceAll(',', '') : value;
   if (!/^-?\d+(\.\d{1,2})?$/.test(cleaned)) return null;
   const negative = cleaned.startsWith('-');
   const digits = negative ? cleaned.slice(1) : cleaned;

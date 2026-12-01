@@ -169,6 +169,18 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   const duplicatePayee = await write('POST', '/payees', writeKey(), { name: 'Landlord' });
   assert.equal(duplicatePayee.statusCode, 409);
   assert.equal(duplicatePayee.json().error, 'payee_exists');
+  const createPayeeRace = await Promise.all([
+    write('POST', '/payees', writeKey(), { name: 'Concurrent payee' }),
+    write('POST', '/payees', writeKey(), { name: 'Concurrent payee' }),
+  ]);
+  assert.deepEqual(createPayeeRace.map(response => response.statusCode).sort(), [201, 409]);
+  assert.equal(createPayeeRace.find(response => response.statusCode === 409)!.json().error, 'payee_exists');
+  const firstRename = created(await write('POST', '/payees', writeKey(), { name: 'First rename candidate' }));
+  const secondRename = created(await write('POST', '/payees', writeKey(), { name: 'Second rename candidate' }));
+  const renamePayeeRace = await Promise.all([firstRename, secondRename].map(payee =>
+    write('PATCH', `/payees/${payee.id}`, writeKey(), { version: payee.version, name: 'Same new name' })));
+  assert.deepEqual(renamePayeeRace.map(response => response.statusCode).sort(), [200, 409]);
+  assert.equal(renamePayeeRace.find(response => response.statusCode === 409)!.json().error, 'payee_exists');
   const stalePayee = await write('PATCH', `/payees/${grocer.id}`, writeKey(), {
     version: grocer.version + 3, name: 'Grocer stale',
   });
@@ -242,9 +254,9 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   const savings = created(await write('POST', '/accounts', writeKey(), {
     name: 'Savings', type: 'SAVINGS', currency: 'EUR', openingBalanceCents: 0,
   }));
-  const dollars = created(await write('POST', '/accounts', writeKey(), {
+  assert.equal((await write('POST', '/accounts', writeKey(), {
     name: 'Dollars', type: 'CASH', currency: 'USD', openingBalanceCents: 0,
-  }));
+  })).json().error, 'invalid_input');
 
   const transfer = created(await write('POST', '/transfers', writeKey(), {
     fromAccountId: checking.id, toAccountId: savings.id, date: '2026-11-20', amountCents: 5_000,
@@ -287,9 +299,6 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   assert.equal((await account(savings.id)).entries.length, 0);
 
   assert.equal((await write('POST', '/transfers', writeKey(), {
-    fromAccountId: checking.id, toAccountId: dollars.id, date: '2026-11-21', amountCents: 100,
-  })).json().error, 'currency_mismatch');
-  assert.equal((await write('POST', '/transfers', writeKey(), {
     fromAccountId: checking.id, toAccountId: checking.id, date: '2026-11-21', amountCents: 100,
   })).json().error, 'transfer_accounts');
 
@@ -300,7 +309,7 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   })).json().error, 'account_in_use');
   assert.equal((await write('PATCH', `/accounts/${checking.id}`, writeKey(), {
     version: liveChecking.version, currency: 'USD',
-  })).json().error, 'account_in_use');
+  })).json().error, 'invalid_input');
 
   // Only one household can exist; foreign rows are rejected by storage.
   await assert.rejects(() => adminDb.household.create({ data: { id: 2, name: 'Second household' } }));
@@ -347,6 +356,29 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
     version: lockedBefore.version,
   })).json().error, 'entry_locked');
 
+  const closedDate = '2026-11-30';
+  assert.equal((await write('POST', '/transactions', writeKey(), {
+    accountId: reconcileAccount.id, date: closedDate, amountCents: 1, cleared: true,
+  })).json().error, 'statement_locked');
+  assert.equal((await write('PATCH', `/transactions/${uncleared.id}`, writeKey(), {
+    version: uncleared.version, cleared: true,
+  })).json().error, 'statement_locked');
+  assert.equal((await write('PATCH', `/transactions/${afterStatement.id}`, writeKey(), {
+    version: afterStatement.version, date: closedDate,
+  })).json().error, 'statement_locked');
+  assert.equal((await write('POST', `/accounts/${reconcileAccount.id}/adjustments`, writeKey(), {
+    date: closedDate, amountCents: 1, memo: 'Backdated correction',
+  })).json().error, 'statement_locked');
+  assert.equal((await write('POST', `/accounts/${reconcileAccount.id}/adjustments`, writeKey(), {
+    date: '2026-12-01', amountCents: 1, memo: '   ',
+  })).json().error, 'invalid_input');
+  assert.equal((await write('POST', '/transfers', writeKey(), {
+    fromAccountId: savings.id, toAccountId: reconcileAccount.id, date: closedDate, amountCents: 1,
+    fromCleared: true, toCleared: true,
+  })).json().error, 'statement_locked');
+  assert.equal((await account(savings.id)).entries.length, 0);
+  assert.equal((await account(reconcileAccount.id)).account.clearedBalanceCents, 17_000);
+
   const order = await write('POST', '/reconciliations', writeKey(), {
     accountId: reconcileAccount.id, statementDate: '2026-11-30', statementBalanceCents: 15_000,
   });
@@ -379,6 +411,15 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   assert.equal(lockedAfter.locked, true);
   assert.equal(detail.entries.find((entry: { id: string }) => entry.id === adjustment.id).locked, true);
 
+  const reopenEarlier = await write('POST', `/reconciliations/${first.id}/reopen`, writeKey(), {
+    version: first.version,
+  });
+  assert.equal(reopenEarlier.statusCode, 409);
+  assert.equal(reopenEarlier.json().error, 'reopen_order');
+  assert.equal(reopenEarlier.json().latestStatementDate, '2026-12-31');
+  assert.equal((await account(reconcileAccount.id)).reconciliations.find(
+    (record: { id: string }) => record.id === first.id).status, 'LOCKED');
+
   const reopened = await write('POST', `/reconciliations/${second.id}/reopen`, writeKey(), {
     version: second.version,
   });
@@ -402,6 +443,56 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
     accountId: reconcileAccount.id, statementDate: '2026-12-31', statementBalanceCents: 17_001,
   }));
   assert.equal(corrected.status, 'LOCKED');
+
+  const fixtures = [];
+  for (const name of ['Sending', 'Receiving', 'Alternate sending', 'Alternate receiving']) {
+    fixtures.push(created(await write('POST', '/accounts', writeKey(), { name, type: 'CHECKING', currency: 'EUR' })));
+  }
+  const [sender, recipient, alternateSender, alternateRecipient] = fixtures;
+  const upcoming = '2027-01-15';
+  const createTransfer = async (fromAccountId: string, toAccountId: string, fromCleared = false) => created(
+    await write('POST', '/transfers', writeKey(), {
+      fromAccountId, toAccountId, date: upcoming, amountCents: 100, fromCleared, toCleared: false,
+    }));
+  const paired = await createTransfer(sender.id, recipient.id, true);
+  const reversePair = await createTransfer(alternateSender.id, alternateRecipient.id);
+  const pairChanges = await Promise.all([
+    write('PATCH', `/transfers/${paired.id}`, writeKey(), {
+      version: paired.version, fromAccountId: alternateSender.id, toAccountId: alternateRecipient.id,
+    }),
+    write('PATCH', `/transfers/${reversePair.id}`, writeKey(), {
+      version: reversePair.version, fromAccountId: sender.id, toAccountId: recipient.id,
+    }),
+  ]);
+  assert.deepEqual(pairChanges.map(response => response.statusCode), [200, 200]);
+  const moved = pairChanges[0].json();
+  assert.equal(moved.fromCleared, true);
+  assert.equal(moved.toCleared, false);
+  assert.equal((await account(alternateSender.id)).account.clearedBalanceCents, -100);
+  assert.equal((await account(alternateRecipient.id)).account.clearedBalanceCents, 0);
+  const lockSent = created(await write('POST', '/reconciliations', writeKey(), {
+    accountId: alternateSender.id, statementDate: upcoming, statementBalanceCents: -100,
+  }));
+  assert.equal(lockSent.lockedEntryCount, 1);
+  assert.equal((await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
+    version: moved.version, amountCents: 200,
+  })).json().error, 'entry_locked');
+  assert.equal((await write('DELETE', `/transfers/${moved.id}`, writeKey(), {
+    version: moved.version,
+  })).json().error, 'entry_locked');
+  const clearedReceived = await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
+    version: moved.version, toCleared: true,
+  });
+  assert.equal(clearedReceived.statusCode, 200, clearedReceived.body);
+  assert.equal(clearedReceived.json().fromLocked, true);
+  assert.equal(clearedReceived.json().toCleared, true);
+  assert.equal((await account(alternateSender.id)).account.clearedBalanceCents, -100);
+  assert.equal((await account(alternateRecipient.id)).account.clearedBalanceCents, 100);
+  const outstanding = pairChanges[1].json();
+  assert.equal((await write('PATCH', `/transfers/${outstanding.id}`, writeKey(), {
+    version: outstanding.version, fromAccountId: alternateSender.id, fromCleared: true,
+  })).json().error, 'statement_locked');
+  assert.equal((await account(sender.id)).account.balanceCents, -100);
 
   const reconciledAccount = (await get('/accounts')).json()
     .find((item: { id: string }) => item.id === reconcileAccount.id);

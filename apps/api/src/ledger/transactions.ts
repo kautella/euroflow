@@ -6,7 +6,7 @@ import {
   day, id, memo as memoField, nonZeroMoney, Problem, strict, version, write,
 } from './http.js';
 import {
-  audit, entryInclude, entryView, lockAccount, parseDay, requirePayee, splitTotal,
+  audit, entryInclude, entryView, lockAccount, parseDay, requireOpenEntryDate, requirePayee, splitTotal, trimmed,
 } from './shared.js';
 
 const split = Type.Object({
@@ -75,18 +75,21 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     const body = request.body;
     if (body.amountCents === 0) throw new Problem(400, 'invalid_money');
     const account = await lockAccount(tx, auth.householdId, body.accountId);
+    const date = parseDay(body.date);
+    const cleared = body.cleared ?? false;
+    await requireOpenEntryDate(tx, account.id, date, cleared);
     if (body.payeeId) await requirePayee(tx, auth.householdId, body.payeeId);
     const rows = await splitRows(tx, auth.householdId, body.splits, body.amountCents);
     const entry = await tx.transaction.create({
       data: {
         householdId: auth.householdId,
         accountId: account.id,
-        date: parseDay(body.date),
+        date,
         amountCents: body.amountCents,
         currency: account.currency,
         payeeId: body.payeeId ?? null,
         memo: cleanMemo(body.memo) ?? null,
-        cleared: body.cleared ?? false,
+        cleared,
         createdBy: auth.memberId,
         ...(rows ? { splits: { create: rows } } : {}),
       },
@@ -105,10 +108,11 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     });
     if (!located) throw new Problem(404, 'entry_missing');
     await lockAccount(tx, auth.householdId, located.accountId);
-    const current = await tx.transaction.findUniqueOrThrow({
+    const current = await tx.transaction.findUnique({
       where: { id: request.params.id },
       include: { splits: { select: { id: true } } },
     });
+    if (!current) throw new Problem(404, 'entry_missing');
     if (current.transferId) throw new Problem(409, 'transfer_entry');
     if (current.lockedAt) throw new Problem(409, 'entry_locked');
     if (current.version !== request.body.version) {
@@ -123,14 +127,22 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     if (body.payeeId !== undefined && body.payeeId !== null) {
       await requirePayee(tx, auth.householdId, body.payeeId);
     }
+    const date = body.date === undefined ? current.date : parseDay(body.date);
+    const cleared = body.cleared ?? current.cleared;
+    const memo = body.memo === undefined ? current.memo : cleanMemo(body.memo);
+    if (current.kind === 'ADJUSTMENT') trimmed(memo ?? '');
+    await requireOpenEntryDate(tx, current.accountId, current.date, current.cleared);
+    if (date.getTime() !== current.date.getTime() || cleared !== current.cleared) {
+      await requireOpenEntryDate(tx, current.accountId, date, cleared);
+    }
     const rows = await splitRows(tx, auth.householdId, body.splits, amountCents);
     const entry = await tx.transaction.update({
       where: { id: current.id },
       data: {
-        ...(body.date !== undefined ? { date: parseDay(body.date) } : {}),
+        ...(body.date !== undefined ? { date } : {}),
         ...(body.amountCents !== undefined ? { amountCents } : {}),
         ...(body.payeeId !== undefined ? { payeeId: body.payeeId } : {}),
-        ...(body.memo !== undefined ? { memo: cleanMemo(body.memo) } : {}),
+        ...(body.memo !== undefined ? { memo } : {}),
         ...(body.cleared !== undefined ? { cleared: body.cleared } : {}),
         ...(rows === null ? { splits: { deleteMany: {} } } : {}),
         ...(rows ? { splits: { deleteMany: {}, create: rows } } : {}),
@@ -151,12 +163,14 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     });
     if (!located) throw new Problem(404, 'entry_missing');
     await lockAccount(tx, auth.householdId, located.accountId);
-    const current = await tx.transaction.findUniqueOrThrow({ where: { id: request.params.id } });
+    const current = await tx.transaction.findUnique({ where: { id: request.params.id } });
+    if (!current) throw new Problem(404, 'entry_missing');
     if (current.transferId) throw new Problem(409, 'transfer_entry');
     if (current.lockedAt) throw new Problem(409, 'entry_locked');
     if (current.version !== request.body.version) {
       throw new Problem(409, 'stale_record', { version: current.version });
     }
+    await requireOpenEntryDate(tx, current.accountId, current.date, current.cleared);
     await tx.transaction.delete({ where: { id: current.id } });
     await audit(tx, request.id, auth.memberId, 'transaction.deleted', current.id);
     return { status: 204 };

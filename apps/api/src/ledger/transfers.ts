@@ -2,16 +2,22 @@ import { Type } from '@sinclair/typebox';
 import type { Static } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '../generated/prisma/client.js';
-import type { LedgerSettings } from './http.js';
+import type { DB, LedgerSettings } from './http.js';
 import {
   day, id, memo as memoField, positiveMoney, Problem, strict, version, write,
 } from './http.js';
 import {
-  audit, entryInclude, entryView, lockAccount, parseDay, transferView,
+  audit, entryInclude, entryView, lockAccount, parseDay, requireOpenEntryDate, transferView,
 } from './shared.js';
 
 const transferLegs = { legs: { include: entryInclude } } satisfies Prisma.TransferInclude;
 type TransferWithLegs = Prisma.TransferGetPayload<{ include: typeof transferLegs }>;
+
+const clearance = {
+  cleared: Type.Optional(Type.Boolean()),
+  fromCleared: Type.Optional(Type.Boolean()),
+  toCleared: Type.Optional(Type.Boolean()),
+};
 
 const create = Type.Object({
   fromAccountId: id,
@@ -19,7 +25,7 @@ const create = Type.Object({
   date: day,
   amountCents: positiveMoney,
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
-  cleared: Type.Optional(Type.Boolean()),
+  ...clearance,
 }, strict);
 const change = Type.Object({
   version,
@@ -28,7 +34,7 @@ const change = Type.Object({
   date: Type.Optional(day),
   amountCents: Type.Optional(positiveMoney),
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
-  cleared: Type.Optional(Type.Boolean()),
+  ...clearance,
 }, strict);
 const remove = Type.Object({ version }, strict);
 const params = Type.Object({ id }, strict);
@@ -46,12 +52,45 @@ function detail(transfer: TransferWithLegs) {
   };
 }
 
-async function lockPair(tx: Parameters<typeof lockAccount>[0], householdId: number, left: string, right: string) {
-  if (left === right) throw new Problem(400, 'transfer_accounts');
-  const [first, second] = [left, right].sort();
-  const a = await lockAccount(tx, householdId, first);
-  const b = await lockAccount(tx, householdId, second);
-  return left === a.id ? { from: a, to: b } : { from: b, to: a };
+async function lockAccounts(tx: DB, householdId: number, ids: string[]) {
+  const locked = new Map<string, Awaited<ReturnType<typeof lockAccount>>>();
+  for (const id of [...new Set(ids)].sort()) {
+    locked.set(id, await lockAccount(tx, householdId, id));
+  }
+  return locked;
+}
+
+function requireDifferentAccounts(from: string, to: string) {
+  if (from === to) throw new Problem(400, 'transfer_accounts');
+}
+
+async function lockTransfer(tx: DB, householdId: number, id: string, version: number,
+  proposed: { fromAccountId?: string; toAccountId?: string } = {}) {
+  const where = { id, householdId };
+  const located = await tx.transfer.findFirst({
+    where, select: { fromAccountId: true, toAccountId: true },
+  });
+  if (!located) throw new Problem(404, 'transfer_missing');
+  const from = proposed.fromAccountId?.toLowerCase() ?? located.fromAccountId;
+  const to = proposed.toAccountId?.toLowerCase() ?? located.toAccountId;
+  const accounts = await lockAccounts(tx, householdId, [located.fromAccountId, located.toAccountId, from, to]);
+  const current = await tx.transfer.findFirst({ where, include: transferLegs });
+  if (!current) throw new Problem(404, 'transfer_missing');
+  if (current.version !== version || !accounts.has(current.fromAccountId) || !accounts.has(current.toAccountId)) {
+    throw new Problem(409, 'stale_record', { version: current.version });
+  }
+  requireDifferentAccounts(from, to);
+  return { current, from: accounts.get(from)!, to: accounts.get(to)! };
+}
+
+async function checkLegChange(tx: DB, leg: TransferWithLegs['legs'][number],
+  next?: { accountId: string; date: Date; cleared: boolean }) {
+  if (leg.lockedAt) throw new Problem(409, 'entry_locked');
+  await requireOpenEntryDate(tx, leg.accountId, leg.date, leg.cleared);
+  if (next && (next.accountId !== leg.accountId || next.date.getTime() !== leg.date.getTime()
+    || next.cleared !== leg.cleared)) {
+    await requireOpenEntryDate(tx, next.accountId, next.date, next.cleared);
+  }
 }
 
 export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
@@ -59,42 +98,49 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
     schema: { body: create },
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
     const body = request.body;
-    const accounts = await lockPair(tx, auth.householdId, body.fromAccountId, body.toAccountId);
-    if (accounts.from.currency !== accounts.to.currency) throw new Problem(400, 'currency_mismatch');
+    const fromId = body.fromAccountId.toLowerCase();
+    const toId = body.toAccountId.toLowerCase();
+    requireDifferentAccounts(fromId, toId);
+    const accounts = await lockAccounts(tx, auth.householdId, [fromId, toId]);
+    const from = accounts.get(fromId)!;
+    const to = accounts.get(toId)!;
+    if (from.currency !== to.currency) throw new Problem(400, 'currency_mismatch');
     const date = parseDay(body.date);
     const memo = cleanMemo(body.memo) ?? null;
-    const cleared = body.cleared ?? false;
+    const fromCleared = body.fromCleared ?? body.cleared ?? false;
+    const toCleared = body.toCleared ?? body.cleared ?? false;
+    await requireOpenEntryDate(tx, from.id, date, fromCleared);
+    await requireOpenEntryDate(tx, to.id, date, toCleared);
     const transfer = await tx.transfer.create({
       data: {
         householdId: auth.householdId,
-        fromAccountId: accounts.from.id,
-        toAccountId: accounts.to.id,
+        fromAccountId: from.id,
+        toAccountId: to.id,
         date,
         amountCents: body.amountCents,
-        currency: accounts.from.currency,
+        currency: from.currency,
         memo,
-        cleared,
         createdBy: auth.memberId,
         legs: {
           create: [
             {
               householdId: auth.householdId,
-              accountId: accounts.from.id,
+              accountId: from.id,
               date,
               amountCents: -body.amountCents,
-              currency: accounts.from.currency,
+              currency: from.currency,
               memo,
-              cleared,
+              cleared: fromCleared,
               createdBy: auth.memberId,
             },
             {
               householdId: auth.householdId,
-              accountId: accounts.to.id,
+              accountId: to.id,
               date,
               amountCents: body.amountCents,
-              currency: accounts.to.currency,
+              currency: to.currency,
               memo,
-              cleared,
+              cleared: toCleared,
               createdBy: auth.memberId,
             },
           ],
@@ -109,84 +155,55 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
   app.patch<{ Params: Static<typeof params>; Body: Static<typeof change> }>('/transfers/:id', {
     schema: { params, body: change },
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
-    const located = await tx.transfer.findFirst({
-      where: { id: request.params.id, householdId: auth.householdId },
-      select: { fromAccountId: true, toAccountId: true },
-    });
-    if (!located) throw new Problem(404, 'transfer_missing');
-    await lockPair(tx, auth.householdId, located.fromAccountId, located.toAccountId);
-    const current = await tx.transfer.findUniqueOrThrow({
-      where: { id: request.params.id },
-      include: transferLegs,
-    });
-    if (current.version !== request.body.version) {
-      throw new Problem(409, 'stale_record', { version: current.version });
-    }
-    if (current.legs.some(leg => leg.lockedAt)) throw new Problem(409, 'entry_locked');
     const body = request.body;
-    const fromAccountId = body.fromAccountId ?? current.fromAccountId;
-    const toAccountId = body.toAccountId ?? current.toAccountId;
-    const accounts = await lockPair(tx, auth.householdId, fromAccountId, toAccountId);
-    if (accounts.from.currency !== accounts.to.currency) throw new Problem(400, 'currency_mismatch');
+    const { current, from, to } = await lockTransfer(tx, auth.householdId, request.params.id, body.version, body);
+    if (from.currency !== to.currency) throw new Problem(400, 'currency_mismatch');
     const amountCents = body.amountCents ?? current.amountCents;
     const date = body.date !== undefined ? parseDay(body.date) : current.date;
     const memo = body.memo !== undefined ? cleanMemo(body.memo) : current.memo;
-    const cleared = body.cleared ?? current.cleared;
     const fromLeg = current.legs.find(leg => leg.accountId === current.fromAccountId);
     const toLeg = current.legs.find(leg => leg.accountId === current.toAccountId);
-    if (!fromLeg || !toLeg || fromLeg.id === toLeg.id) throw new Problem(409, 'transfer_corrupt');
+    if (!fromLeg || !toLeg || current.legs.length !== 2) throw new Problem(409, 'transfer_corrupt');
+    const common = { date, currency: from.currency, memo };
+    const sharedChange = from.id !== current.fromAccountId || to.id !== current.toAccountId
+      || amountCents !== current.amountCents || date.getTime() !== current.date.getTime() || memo !== current.memo;
+    const legs = [
+      { leg: fromLeg, next: {
+        ...common,
+        accountId: from.id,
+        amountCents: -amountCents,
+        cleared: body.fromCleared ?? body.cleared ?? fromLeg.cleared,
+      } },
+      { leg: toLeg, next: {
+        ...common,
+        accountId: to.id,
+        amountCents,
+        cleared: body.toCleared ?? body.cleared ?? toLeg.cleared,
+      } },
+    ].filter(({ leg, next }) => sharedChange || leg.cleared !== next.cleared);
+
+    if (legs.length === 0) return { status: 200, body: detail(current) };
+    for (const { leg, next } of legs) await checkLegChange(tx, leg, next);
+    for (const { leg, next } of legs) {
+      await tx.transaction.update({
+        where: { id: leg.id },
+        data: { ...next, version: { increment: 1 } },
+      });
+    }
     const transfer = await tx.transfer.update({
       where: { id: current.id },
-      data: {
-        fromAccountId: accounts.from.id,
-        toAccountId: accounts.to.id,
-        date,
-        amountCents,
-        currency: accounts.from.currency,
-        memo,
-        cleared,
-        version: { increment: 1 },
-      },
+      data: { ...common, fromAccountId: from.id, toAccountId: to.id, amountCents, version: { increment: 1 } },
       include: transferLegs,
     });
-    const legData = {
-      date,
-      currency: accounts.from.currency,
-      memo,
-      cleared,
-      version: { increment: 1 },
-    };
-    await tx.transaction.update({
-      where: { id: fromLeg.id },
-      data: { ...legData, accountId: accounts.from.id, amountCents: -amountCents },
-    });
-    await tx.transaction.update({
-      where: { id: toLeg.id },
-      data: { ...legData, accountId: accounts.to.id, amountCents },
-    });
     await audit(tx, request.id, auth.memberId, 'transfer.updated', transfer.id);
-    const refreshed = await tx.transfer.findUniqueOrThrow({
-      where: { id: transfer.id }, include: transferLegs,
-    });
-    return { status: 200, body: detail(refreshed) };
+    return { status: 200, body: detail(transfer) };
   }));
 
   app.delete<{ Params: Static<typeof params>; Body: Static<typeof remove> }>('/transfers/:id', {
     schema: { params, body: remove },
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
-    const located = await tx.transfer.findFirst({
-      where: { id: request.params.id, householdId: auth.householdId },
-      select: { fromAccountId: true, toAccountId: true },
-    });
-    if (!located) throw new Problem(404, 'transfer_missing');
-    await lockPair(tx, auth.householdId, located.fromAccountId, located.toAccountId);
-    const current = await tx.transfer.findUniqueOrThrow({
-      where: { id: request.params.id }, include: transferLegs,
-    });
-    if (current.version !== request.body.version) {
-      throw new Problem(409, 'stale_record', { version: current.version });
-    }
-    if (current.legs.some(leg => leg.lockedAt)) throw new Problem(409, 'entry_locked');
+    const { current } = await lockTransfer(tx, auth.householdId, request.params.id, request.body.version);
+    for (const leg of current.legs) await checkLegChange(tx, leg);
     await tx.transaction.deleteMany({ where: { transferId: current.id } });
     await tx.transfer.delete({ where: { id: current.id } });
     await audit(tx, request.id, auth.memberId, 'transfer.deleted', current.id);

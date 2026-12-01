@@ -197,7 +197,6 @@ model Transfer {
   amountCents   Int
   currency      String        @db.VarChar(3)
   memo          String?       @db.VarChar(500)
-  cleared       Boolean       @default(false)
   version       Int           @default(1)
   createdBy     String        @db.Uuid
   createdAt     DateTime      @default(now()) @db.Timestamptz(3)

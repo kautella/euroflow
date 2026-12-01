@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { describe, request, writeKey } from './client';
+import { describe, request } from './client';
 import type { Payee } from './client';
 import { useConnection } from './connection';
 import { Button, Card, Confirm, Field, GridTable, Heading, Input, Notice, Spinner, When } from './components';
@@ -12,7 +12,7 @@ export function Payees() {
 }
 
 function PayeeList() {
-  const { identity, connected, run, notifyFailure } = useConnection();
+  const { identity, connected, writeLedger, notifyFailure } = useConnection();
   const admin = identity.member.role === 'ADMIN';
   const query = useQuery({
     queryKey: ['payees', identity.session.id],
@@ -27,12 +27,13 @@ function PayeeList() {
   const [message, setMessage] = useState<{ text: string; tone: 'error' | 'notice' }>();
   useEffect(() => { if (query.error) notifyFailure(query.error); }, [query.error, notifyFailure]);
 
-  async function act(action: () => Promise<unknown>, feedback: string, after?: () => void) {
+  async function act(path: string, method: 'POST' | 'PATCH' | 'DELETE', body: object,
+    feedback: string, after?: () => void) {
     if (!connected || pending) return;
     setPending(true);
     setMessage(undefined);
     try {
-      await run(action);
+      await writeLedger(path, method, body, after);
       after?.();
       setMessage({ text: feedback, tone: 'notice' });
       await query.refetch();
@@ -45,7 +46,7 @@ function PayeeList() {
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void act(() => request('/payees', 'POST', { name: name.trim() }, identity.session.id, writeKey()),
+    void act('/payees', 'POST', { name: name.trim() },
       'Payee added.', () => setName(''));
   }
 
@@ -57,8 +58,7 @@ function PayeeList() {
   function saveRename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editing) return;
-    void act(() => request(`/payees/${editing.id}`, 'PATCH', { version: editing.version, name: rename.trim() },
-      identity.session.id, writeKey()), 'Payee renamed.', () => setEditing(undefined));
+    void act(`/payees/${editing.id}`, 'PATCH', { version: editing.version, name: rename.trim() }, 'Payee renamed.', () => setEditing(undefined));
   }
 
   return <>
@@ -108,8 +108,7 @@ function PayeeList() {
         <Button onClick={() => setDeleting(undefined)}>Cancel</Button>
         <Button appearance="danger" disabled={!connected || pending} onClick={() => {
           const target = deleting;
-          void act(() => request(`/payees/${target.id}`, 'DELETE', { version: target.version },
-            identity.session.id, writeKey()), 'Payee deleted.', () => setDeleting(undefined));
+          void act(`/payees/${target.id}`, 'DELETE', { version: target.version }, 'Payee deleted.', () => setDeleting(undefined));
         }}>Delete payee</Button>
       </div>
     </Confirm>}

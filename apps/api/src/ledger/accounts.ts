@@ -8,7 +8,7 @@ import {
 } from './http.js';
 import {
   accountView, audit, balances, entryInclude, entryView, lockAccount, parseDay, reconciliationView,
-  totalsFor, trimmed,
+  requireOpenEntryDate, totalsFor, trimmed,
 } from './shared.js';
 
 const create = Type.Object({
@@ -143,14 +143,17 @@ export function accountRoutes(app: FastifyInstance, settings: LedgerSettings) {
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
     const account = await lockAccount(tx, auth.householdId, request.params.id);
     if (request.body.amountCents === 0) throw new Problem(400, 'invalid_money');
+    const date = parseDay(request.body.date);
+    const reason = trimmed(request.body.memo);
+    await requireOpenEntryDate(tx, account.id, date, true);
     const entry = await tx.transaction.create({
       data: {
         householdId: auth.householdId,
         accountId: account.id,
-        date: parseDay(request.body.date),
+        date,
         amountCents: request.body.amountCents,
         currency: account.currency,
-        memo: request.body.memo.trim(),
+        memo: reason,
         cleared: true,
         kind: 'ADJUSTMENT',
         createdBy: auth.memberId,

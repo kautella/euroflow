@@ -51,6 +51,10 @@ export type TransferView = {
   currency: string;
   memo: string | null;
   cleared: boolean;
+  fromCleared: boolean;
+  toCleared: boolean;
+  fromLocked: boolean;
+  toLocked: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -81,12 +85,15 @@ export type EntryView = {
   }[];
 };
 
+const legStatus = { accountId: true, cleared: true, lockedAt: true } as const;
+
 export const entryInclude = {
   payee: { select: { id: true, name: true } },
   transfer: {
     select: {
       id: true, fromAccountId: true, toAccountId: true, date: true, amountCents: true,
-      currency: true, memo: true, cleared: true, version: true, createdAt: true, updatedAt: true,
+      currency: true, memo: true, version: true, createdAt: true, updatedAt: true,
+      legs: { select: legStatus },
     },
   },
   splits: {
@@ -100,7 +107,9 @@ export const entryInclude = {
 
 type EntryRecord = Prisma.TransactionGetPayload<{ include: typeof entryInclude }>;
 type TransferFields = Pick<Transfer, 'id' | 'fromAccountId' | 'toAccountId' | 'date' | 'amountCents'
-  | 'currency' | 'memo' | 'cleared' | 'version' | 'createdAt' | 'updatedAt'>;
+  | 'currency' | 'memo' | 'version' | 'createdAt' | 'updatedAt'> & {
+  legs: Pick<Transaction, keyof typeof legStatus>[];
+};
 
 export function isoDay(value: Date) {
   return value.toISOString().slice(0, 10);
@@ -119,6 +128,8 @@ export function trimmed(value: string) {
 }
 
 export function transferView(transfer: TransferFields): TransferView {
+  const from = transfer.legs.find(leg => leg.accountId === transfer.fromAccountId);
+  const to = transfer.legs.find(leg => leg.accountId === transfer.toAccountId);
   return {
     id: transfer.id,
     fromAccountId: transfer.fromAccountId,
@@ -127,7 +138,11 @@ export function transferView(transfer: TransferFields): TransferView {
     amountCents: transfer.amountCents,
     currency: transfer.currency,
     memo: transfer.memo,
-    cleared: transfer.cleared,
+    cleared: !!from?.cleared && !!to?.cleared,
+    fromCleared: from?.cleared ?? false,
+    toCleared: to?.cleared ?? false,
+    fromLocked: !!from?.lockedAt,
+    toLocked: !!to?.lockedAt,
     version: transfer.version,
     createdAt: transfer.createdAt.toISOString(),
     updatedAt: transfer.updatedAt.toISOString(),
@@ -237,6 +252,21 @@ export async function lockAccount(tx: DB, householdId: number, accountId: string
     FOR UPDATE`;
   if (!rows[0]) throw new Problem(404, 'account_missing');
   return tx.account.findUniqueOrThrow({ where: { id: rows[0].id } });
+}
+
+export function latestLockedStatement(tx: DB, accountId: string) {
+  return tx.reconciliation.findFirst({
+    where: { accountId, status: 'LOCKED' },
+    orderBy: { statementDate: 'desc' },
+  });
+}
+
+export async function requireOpenEntryDate(tx: DB, accountId: string, date: Date, cleared: boolean) {
+  if (!cleared) return;
+  const latest = await latestLockedStatement(tx, accountId);
+  if (latest && date <= latest.statementDate) {
+    throw new Problem(409, 'statement_locked', { latestStatementDate: isoDay(latest.statementDate) });
+  }
 }
 
 export async function requireAccount(db: DB | PrismaClient, householdId: number, accountId: string) {
