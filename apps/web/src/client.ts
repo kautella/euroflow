@@ -25,12 +25,12 @@ export class RequestError extends Error {
   }
 }
 
-export async function request<T>(path: string, method = 'GET', body: object = {}): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
   const response = await fetch('/api' + path, {
     method,
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
-    ...(method === 'GET' ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(method === 'GET' || body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);

@@ -206,7 +206,15 @@ test('one household, individual identities and revocable access', { timeout: 15_
     ['secret.deleted', 'secret.set']);
   await assert.rejects(() => db.auditEntry.deleteMany());
 
-  assert.equal((await write('DELETE', `/api/sessions/${guest.session.id}`, {}, guestCookie)).statusCode, 204);
+  const url = `/api/sessions/${guest.session.id}`;
+  assert.equal((await app.inject({ method: 'DELETE', url, headers: { origin } })).statusCode, 401);
+  assert.equal((await app.inject({
+    method: 'DELETE', url, headers: { cookie: guestCookie, origin: 'https://elsewhere.example.test' },
+  })).statusCode, 403);
+  assert.equal((await app.inject({
+    method: 'DELETE', url, headers: { cookie: guestCookie, origin, 'content-type': 'text/plain' }, payload: 'unexpected',
+  })).statusCode, 415);
+  assert.equal((await app.inject({ method: 'DELETE', url, headers: { origin, cookie: guestCookie } })).statusCode, 204);
   assert.equal(await access(guestCookie), null);
   assert.ok(await access(restored));
   await admin.loginSession.update({ where: { id: (await access(restored)).session.id }, data: { expiresAt: new Date(0) } });

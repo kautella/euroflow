@@ -35,7 +35,10 @@ export function buildApp(checkDatabase: () => Promise<void>, access?: AccessSett
         reply.header('Cache-Control', 'no-store').header('X-Request-Id', request.id);
         if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
         if (request.headers.origin !== access.origin) return reject(reply, 403, 'wrong_origin');
-        if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+        const contentLength = Number(request.headers['content-length'] ?? 0);
+        const bodylessDelete = request.method === 'DELETE' && contentLength === 0
+          && request.headers['transfer-encoding'] === undefined;
+        if (!bodylessDelete && request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return reject(reply, 415, 'json_required');
         }
       });

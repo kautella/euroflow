@@ -87,6 +87,8 @@ For Vite hot reload, set `EUROFLOW_ORIGIN=http://127.0.0.1:5173` on the Compose 
 
 CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning and migration history across restart. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
 
+After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser test signs in through Mailpit, verifies the roster during disconnection and recovery, then signs out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
+
 ## License
 
 Euroflow is licensed under the [GNU Affero General Public License v3.0](LICENSE).
