@@ -27,6 +27,8 @@ jobs:
   compose:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    env:
+      COMPOSE_FILE: compose.yaml:.github/compose.ci.yaml
     steps:
       - uses: actions/checkout@v4
       - name: Configure disposable database
@@ -51,13 +53,16 @@ jobs:
           docker compose unpause db
           trap - EXIT HUP INT TERM
           expect_status 200
-      - name: Recreate services with the same database
+      - name: Restore a missing login and preserve migration history
         run: |
           migration_id() {
             docker compose exec -T db psql -U euroflow -d euroflow -Atc \
               "SELECT id FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation'"
           }
           original=$(migration_id)
+          docker compose run --rm --no-deps provision
+          docker compose stop app
+          docker compose exec -T db psql -U euroflow -d euroflow -v ON_ERROR_STOP=1 -c 'DROP ROLE euroflow_app'
           docker compose down
           docker compose up --wait --wait-timeout 120
           sh scripts/smoke-compose.sh
