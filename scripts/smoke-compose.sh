@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+address=$(docker compose port app 3000)
+base="http://$address"
+html=$(curl -fsS "$base/")
+asset=$(printf '%s' "$html" | sed -n 's/.*<script[^>]*src="\(\/assets\/[^"]*\.js\)".*/\1/p')
+test -n "$asset"
+curl -fsS "$base$asset" -o /dev/null
+health=$(curl -fsS "$base/api/health")
+ready=$(curl -fsS "$base/api/ready")
+printf '%s' "$health" | jq -e '.status == "ok"'
+printf '%s' "$ready" | jq -e '.status == "ready"'
+docker compose run --rm --no-deps migrate npm run db:status
+applied=$(docker compose exec -T db psql -U euroflow -d euroflow -Atc \
+  "SELECT count(*) FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation' AND finished_at IS NOT NULL AND rolled_back_at IS NULL")
+test "$applied" = 1

@@ -1,0 +1,54 @@
+name: Foundation
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  compose:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure disposable database
+        run: printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+      - name: Start from an empty volume
+        run: docker compose up --build --wait --wait-timeout 120
+      - name: Check web, API and migration history
+        run: sh scripts/smoke-compose.sh
+      - name: Recreate services with the same database
+        run: |
+          migration_id() {
+            docker compose exec -T db psql -U euroflow -d euroflow -Atc \
+              "SELECT id FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation'"
+          }
+          original=$(migration_id)
+          docker compose down
+          docker compose up --wait --wait-timeout 120
+          sh scripts/smoke-compose.sh
+          test "$(migration_id)" = "$original"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove disposable CI stack
+        if: always()
+        run: docker compose down --volumes

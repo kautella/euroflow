@@ -1,2 +1,9 @@
 # Local Project Brain (persistent working context; never committed)
 .brain/
+
+node_modules/
+dist/
+apps/api/src/generated/
+.env
+.env.*
+!.env.example
