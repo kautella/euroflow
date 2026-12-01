@@ -22,7 +22,7 @@ export function Sessions() {
     try {
       if (session.current) await signOut();
       else {
-        await run(() => request(`/sessions/${session.id}`, 'DELETE'));
+        await run(() => request(`/sessions/${session.id}`, 'DELETE', undefined, identity.session.id));
         await query.refetch();
       }
     } catch (error) { setError(describe(error)); } finally { setBusy(false); }

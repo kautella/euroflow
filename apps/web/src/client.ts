@@ -25,12 +25,16 @@ export class RequestError extends Error {
   }
 }
 
-export async function request<T>(path: string, method = 'GET', body?: object): Promise<T> {
+export async function request<T>(path: string, method = 'GET', body?: object, sessionId?: string): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (sessionId) headers['X-Euroflow-Session'] = sessionId;
+  if (method !== 'GET' && body !== undefined) headers['Content-Type'] = 'application/json';
   const response = await fetch('/api' + path, {
     method,
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
-    ...(method === 'GET' || body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(Object.keys(headers).length ? { headers } : {}),
+    ...(method === 'GET' || body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
@@ -56,6 +60,7 @@ const messages: Record<string, string> = {
   member_exists: 'This email is already in the household. You can restore access from the member list.',
   member_missing: 'This account could not be found.',
   last_admin: 'Another enabled administrator must sign in once before you can make this change.',
+  session_mismatch: 'This tab shows a different sign-in session. Reload the page before making changes.',
   unavailable: 'The home server is unavailable. Check your connection before trying again.',
 };
 

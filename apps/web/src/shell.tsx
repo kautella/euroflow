@@ -28,7 +28,8 @@ export function Shell() {
   const [signOutError, setSignOutError] = useState('');
   const notifyFailure = useCallback((failure: unknown) => {
     if (linkFailed(failure)) setLostAt(Date.now());
-    if (failure instanceof RequestError && (failure.status === 401 || failure.status === 403)) void refetch();
+    if (failure instanceof RequestError
+      && (failure.status === 401 || failure.status === 403 || failure.reason === 'session_mismatch')) void refetch();
   }, [refetch]);
 
   useEffect(() => {
@@ -67,7 +68,7 @@ export function Shell() {
   }
 
   async function signOut() {
-    await run(() => request(`/sessions/${sessionId}`, 'DELETE'));
+    await run(() => request(`/sessions/${sessionId}`, 'DELETE', undefined, sessionId));
     await queryClient.resetQueries({ queryKey: ['access'], exact: true });
   }
 

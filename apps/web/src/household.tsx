@@ -47,7 +47,7 @@ function Roster() {
 
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void change(() => request('/members', 'POST', { email: email.trim(), role }),
+    void change(() => request('/members', 'POST', { email: email.trim(), role }, identity.session.id),
       'Member added. They can now request a sign-in code.', () => {
         setEmail('');
         setRole('MEMBER');
@@ -68,7 +68,7 @@ function Roster() {
             <td>{admin ? <Select value={member.role} disabled={blocked} aria-label={`Role for ${member.email}`}
               onChange={event => {
                 const role = event.target.value;
-                void change(() => request(`/members/${member.id}`, 'PATCH', { role }), 'Role updated.');
+                void change(() => request(`/members/${member.id}`, 'PATCH', { role }, identity.session.id), 'Role updated.');
               }}>
               <option value="MEMBER">Member</option><option value="ADMIN">Administrator</option>
             </Select> : roles[member.role]}</td>
@@ -106,7 +106,7 @@ function Roster() {
       <div className="buttons">
         <Button onClick={() => setTarget(undefined)}>Cancel</Button>
         <Button disabled={!connected || pending} appearance={target.enabled ? 'danger' : 'primary'} onClick={() => {
-          void change(() => request(`/members/${target.id}`, 'PATCH', { enabled: !target.enabled }),
+          void change(() => request(`/members/${target.id}`, 'PATCH', { enabled: !target.enabled }, identity.session.id),
             target.enabled ? 'Member access disabled.' : 'Member access restored.', () => setTarget(undefined));
         }}>{target.enabled ? 'Disable access' : 'Restore access'}</Button>
       </div>

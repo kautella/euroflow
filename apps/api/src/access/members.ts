@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { AccessSettings } from './http.js';
 import { address, date, empty, reject, role, strict, uuid } from './http.js';
-import { cookieName, currentSession, lockMember, mailbox, record, serialize } from './repository.js';
+import { boundToSession, cookieName, currentSession, lockMember, mailbox, record, serialize } from './repository.js';
 
 const fields = { id: true, email: true, role: true, enabled: true, createdAt: true } as const;
 const member = Type.Object({ id: uuid, email: address, role, enabled: Type.Boolean(), emailVerified: Type.Optional(Type.Boolean()), createdAt: date });
@@ -23,6 +23,7 @@ export function memberRoutes(app: FastifyInstance, { db, origin }: AccessSetting
     await serialize(tx, 'member-management');
     const session = await currentSession(tx, request, cookie);
     if (!session) return { status: 401, error: 'sign_in' } as const;
+    if (!boundToSession(request, session.id)) return { status: 409, error: 'session_mismatch' } as const;
     if (session.member.role !== 'ADMIN') return { status: 403, error: 'admin_required' } as const;
     return { actorId: session.member.id };
   }

@@ -7,7 +7,7 @@ import type { AccessSettings } from './http.js';
 import { address, date, empty, reject, role, strict, uuid } from './http.js';
 import { equalProof, fingerprint } from './keys.js';
 import {
-  cookieName, currentSession, issueCode, lockMember, mailbox, openSession, record,
+  boundToSession, cookieName, currentSession, issueCode, lockMember, mailbox, openSession, record,
   serialize, sessionLifetime, verifyCode, withinLimit,
 } from './repository.js';
 
@@ -178,6 +178,7 @@ export function signInRoutes(app: FastifyInstance, settings: AccessSettings) {
   }, async (request, reply) => {
     const caller = await currentSession(db, request, cookie);
     if (!caller) return reject(reply, 401, 'sign_in');
+    if (!boundToSession(request, caller.id)) return reject(reply, 409, 'session_mismatch');
     const id = request.params.id.toLowerCase();
     const authorized = await db.$transaction(async tx => {
       await lockMember(tx, 'id', caller.member.id);

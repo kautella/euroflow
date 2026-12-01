@@ -79,6 +79,12 @@ export function cookieName(secure: boolean) {
   return secure ? '__Host-euroflow' : 'euroflow';
 }
 
+// Protected writes name the session the tab was showing when it rendered the action.
+// A cookie alone cannot attribute a shared-browser change to the account that requested it.
+export function boundToSession(request: FastifyRequest, sessionId: string) {
+  return request.headers['x-euroflow-session'] === sessionId;
+}
+
 export function currentSession(db: DB, request: FastifyRequest, name: string) {
   const token = request.cookies[name];
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;

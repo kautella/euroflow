@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { buildApp } from '../src/app.js';
-import { deriveKey } from '../src/access/keys.js';
+import { deriveKey, fingerprint } from '../src/access/keys.js';
 import { secretStore } from '../src/access/secrets.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 
@@ -58,8 +58,20 @@ test('one household, individual identities and revocable access', { timeout: 15_
   function get(url: string, cookie?: string) {
     return app.inject({ url, headers: cookie ? { cookie } : {} });
   }
-  function write(method: 'POST' | 'PATCH' | 'DELETE', url: string, payload: object, cookie?: string, site = origin) {
-    return app.inject({ method, url, payload, headers: { origin: site, ...(cookie ? { cookie } : {}) } });
+  async function sessionFor(cookie: string) {
+    const token = cookie.slice(cookie.indexOf('=') + 1);
+    const session = await admin.loginSession.findUnique({ where: { fingerprint: fingerprint(token) }, select: { id: true } });
+    assert.ok(session, 'expected the tab cookie to identify a session');
+    return session.id;
+  }
+  async function write(method: 'POST' | 'PATCH' | 'DELETE', url: string, payload: object,
+    cookie?: string, site = origin, shownSession?: string) {
+    // A tab sends the session it rendered with, normally the cookie's session unless a test overrides it.
+    const session = shownSession ?? (cookie ? await sessionFor(cookie) : undefined);
+    return app.inject({
+      method, url, payload,
+      headers: { origin: site, ...(cookie ? { cookie } : {}), ...(session ? { 'x-euroflow-session': session } : {}) },
+    });
   }
   async function send(email: string, bootstrap = false) {
     mailbox.delete(email);
@@ -162,6 +174,35 @@ test('one household, individual identities and revocable access', { timeout: 15_
 
   const secondDevice = await authenticate(family);
   const secondSession = (await access(secondDevice)).session.id as string;
+
+  // A stale tab keeps the session it rendered with. When another account signs in
+  // in the same browser, its action must not run under the new cookie.
+  const auditBefore = await admin.auditEntry.count();
+  const shownByAdminTab = identity.session.id as string;
+  const shownByFamilyTab = administrator.session.id as string;
+  assert.notEqual(shownByAdminTab, administrator.session.id);
+  assert.notEqual(shownByFamilyTab, identity.session.id);
+  for (const attempt of [
+    write('PATCH', personUrl, { role: 'ADMIN' }, adminCookie, origin, shownByAdminTab),
+    write('POST', membersUrl, { email: 'stale@example.test', role: 'MEMBER' }, adminCookie, origin, shownByAdminTab),
+    write('DELETE', `/api/sessions/${secondSession}`, {}, familyCookie, origin, shownByFamilyTab),
+  ]) {
+    const rejected = await attempt;
+    assert.equal(rejected.statusCode, 409, rejected.body);
+    assert.equal(rejected.json().error, 'session_mismatch');
+  }
+  const unbound = await app.inject({
+    method: 'PATCH', url: personUrl, payload: { role: 'ADMIN' }, headers: { origin, cookie: adminCookie },
+  });
+  assert.equal(unbound.statusCode, 409);
+  assert.equal(unbound.json().error, 'session_mismatch');
+  assert.equal(await admin.auditEntry.count(), auditBefore);
+  assert.equal((await admin.member.findUniqueOrThrow({
+    where: { id: identity.member.id }, select: { role: true },
+  })).role, 'MEMBER');
+  assert.equal(await admin.member.count({ where: { email: 'stale@example.test' } }), 0);
+  assert.equal((await get('/api/sessions', secondDevice)).statusCode, 200);
+
   const guestCookie = await authenticate(unaffected);
   const guest = await access(guestCookie);
   assert.equal((await write('DELETE', `/api/sessions/${guest.session.id}`, {}, familyCookie)).statusCode, 204);
@@ -223,7 +264,9 @@ test('one household, individual identities and revocable access', { timeout: 15_
   assert.equal((await app.inject({
     method: 'DELETE', url, headers: { cookie: guestCookie, origin, 'content-type': 'text/plain' }, payload: 'unexpected',
   })).statusCode, 415);
-  assert.equal((await app.inject({ method: 'DELETE', url, headers: { origin, cookie: guestCookie } })).statusCode, 204);
+  assert.equal((await app.inject({
+    method: 'DELETE', url, headers: { origin, cookie: guestCookie, 'x-euroflow-session': guest.session.id },
+  })).statusCode, 204);
   assert.equal(await access(guestCookie), null);
   assert.ok(await access(restored));
   await admin.loginSession.update({ where: { id: (await access(restored)).session.id }, data: { expiresAt: new Date(0) } });
