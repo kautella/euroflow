@@ -169,12 +169,16 @@ function RegisterBody({ accountId }: { accountId: string }) {
   const [transferDirection, setTransferDirection] = useState<'from' | 'to'>('from');
   const [transferAccount, setTransferAccount] = useState('');
   const [transferDate, setTransferDate] = useState(today);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
   const [transferMemo, setTransferMemo] = useState('');
   const [fromCleared, setFromCleared] = useState(false);
   const [toCleared, setToCleared] = useState(false);
   const [editingTransfer, setEditingTransfer] = useState<Entry | null>(null);
   const [transferEditDate, setTransferEditDate] = useState(today);
+  const [editFromDate, setEditFromDate] = useState('');
+  const [editToDate, setEditToDate] = useState('');
   const [transferEditAmount, setTransferEditAmount] = useState('');
   const [transferEditMemo, setTransferEditMemo] = useState('');
   const [editFromCleared, setEditFromCleared] = useState(false);
@@ -316,6 +320,8 @@ function RegisterBody({ accountId }: { accountId: string }) {
     setEditing(null);
     setEditingTransfer(entry);
     setTransferEditDate(transfer.date);
+    setEditFromDate(transfer.fromDate);
+    setEditToDate(transfer.toDate);
     setTransferEditAmount(centsInput(transfer.amountCents));
     setTransferEditMemo(transfer.memo ?? '');
     setEditFromCleared(transfer.fromCleared);
@@ -335,6 +341,8 @@ function RegisterBody({ accountId }: { accountId: string }) {
       await act(`/transfers/${transfer.id}`, 'PATCH', {
         version: transfer.version,
         date: transferEditDate,
+        fromDate: editFromDate,
+        toDate: editToDate,
         amountCents: cents,
         memo: transferEditMemo.trim() || null,
         fromCleared: editFromCleared,
@@ -360,11 +368,15 @@ function RegisterBody({ accountId }: { accountId: string }) {
       fromAccountId: from,
       toAccountId: to,
       date: transferDate,
+      fromDate: fromDate || undefined,
+      toDate: toDate || undefined,
       amountCents: cents,
       memo: transferMemo.trim() || null,
       fromCleared,
       toCleared,
     }, 'Transfer created.', () => {
+      setFromDate('');
+      setToDate('');
       setTransferAmount('');
       setTransferMemo('');
       setFromCleared(false);
@@ -512,7 +524,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
     {admin && <Card title={editingTransfer ? 'Edit transfer' : 'Transfer between accounts'}>
       {editedTransfer ? <form id="transfer-form" onSubmit={submitTransfer}>
         <fieldset className="form-grid" disabled={!connected || pending}>
-          <Field id="transfer-edit-date" label="Date">
+          <Field id="transfer-edit-date" label="Transfer date">
             <Input id="transfer-edit-date" type="date" required disabled={sharedTransferLocked} value={transferEditDate}
               onChange={event => setTransferEditDate(event.target.value)} />
           </Field>
@@ -523,6 +535,14 @@ function RegisterBody({ accountId }: { accountId: string }) {
           <Field id="transfer-edit-memo" label="Memo">
             <Input id="transfer-edit-memo" maxLength={500} disabled={sharedTransferLocked} value={transferEditMemo}
               onChange={event => setTransferEditMemo(event.target.value)} />
+          </Field>
+          <Field id="transfer-edit-from-date" label="Sending posting date">
+            <Input id="transfer-edit-from-date" type="date" required disabled={editedTransfer.fromLocked}
+              value={editFromDate} onChange={event => setEditFromDate(event.target.value)} />
+          </Field>
+          <Field id="transfer-edit-to-date" label="Receiving posting date">
+            <Input id="transfer-edit-to-date" type="date" required disabled={editedTransfer.toLocked}
+              value={editToDate} onChange={event => setEditToDate(event.target.value)} />
           </Field>
           <label className="choice"><input type="checkbox" checked={editFromCleared} disabled={editedTransfer.fromLocked}
             onChange={event => setEditFromCleared(event.target.checked)} />Cleared in sending account</label>
@@ -543,7 +563,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
               {otherAccounts.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
             </Select>
           </Field>
-          <Field id="transfer-date" label="Date">
+          <Field id="transfer-date" label="Transfer date">
             <Input id="transfer-date" type="date" required value={transferDate} onChange={event => setTransferDate(event.target.value)} />
           </Field>
           <Field id="transfer-amount" label={`Amount (${account!.currency})`}>
@@ -552,6 +572,12 @@ function RegisterBody({ accountId }: { accountId: string }) {
           </Field>
           <Field id="transfer-memo" label="Memo">
             <Input id="transfer-memo" maxLength={500} value={transferMemo} onChange={event => setTransferMemo(event.target.value)} />
+          </Field>
+          <Field id="transfer-from-date" label="Sending posting date (optional)">
+            <Input id="transfer-from-date" type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} />
+          </Field>
+          <Field id="transfer-to-date" label="Receiving posting date (optional)">
+            <Input id="transfer-to-date" type="date" value={toDate} onChange={event => setToDate(event.target.value)} />
           </Field>
           <label className="choice"><input type="checkbox" checked={fromCleared}
             onChange={event => setFromCleared(event.target.checked)} />Cleared in sending account</label>

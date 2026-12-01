@@ -51,6 +51,8 @@ export type TransferView = {
   currency: string;
   memo: string | null;
   cleared: boolean;
+  fromDate: string;
+  toDate: string;
   fromCleared: boolean;
   toCleared: boolean;
   fromLocked: boolean;
@@ -85,7 +87,7 @@ export type EntryView = {
   }[];
 };
 
-const legStatus = { accountId: true, cleared: true, lockedAt: true } as const;
+const legStatus = { accountId: true, date: true, cleared: true, lockedAt: true } as const;
 
 export const entryInclude = {
   payee: { select: { id: true, name: true } },
@@ -139,6 +141,8 @@ export function transferView(transfer: TransferFields): TransferView {
     currency: transfer.currency,
     memo: transfer.memo,
     cleared: !!from?.cleared && !!to?.cleared,
+    fromDate: isoDay(from?.date ?? transfer.date),
+    toDate: isoDay(to?.date ?? transfer.date),
     fromCleared: from?.cleared ?? false,
     toCleared: to?.cleared ?? false,
     fromLocked: !!from?.lockedAt,

@@ -13,7 +13,9 @@ import {
 const transferLegs = { legs: { include: entryInclude } } satisfies Prisma.TransferInclude;
 type TransferWithLegs = Prisma.TransferGetPayload<{ include: typeof transferLegs }>;
 
-const clearance = {
+const legFields = {
+  fromDate: Type.Optional(day),
+  toDate: Type.Optional(day),
   cleared: Type.Optional(Type.Boolean()),
   fromCleared: Type.Optional(Type.Boolean()),
   toCleared: Type.Optional(Type.Boolean()),
@@ -25,7 +27,7 @@ const create = Type.Object({
   date: day,
   amountCents: positiveMoney,
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
-  ...clearance,
+  ...legFields,
 }, strict);
 const change = Type.Object({
   version,
@@ -34,7 +36,7 @@ const change = Type.Object({
   date: Type.Optional(day),
   amountCents: Type.Optional(positiveMoney),
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
-  ...clearance,
+  ...legFields,
 }, strict);
 const remove = Type.Object({ version }, strict);
 const params = Type.Object({ id }, strict);
@@ -107,10 +109,12 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
     if (from.currency !== to.currency) throw new Problem(400, 'currency_mismatch');
     const date = parseDay(body.date);
     const memo = cleanMemo(body.memo) ?? null;
+    const fromDate = body.fromDate === undefined ? date : parseDay(body.fromDate);
+    const toDate = body.toDate === undefined ? date : parseDay(body.toDate);
     const fromCleared = body.fromCleared ?? body.cleared ?? false;
     const toCleared = body.toCleared ?? body.cleared ?? false;
-    await requireOpenEntryDate(tx, from.id, date, fromCleared);
-    await requireOpenEntryDate(tx, to.id, date, toCleared);
+    await requireOpenEntryDate(tx, from.id, fromDate, fromCleared);
+    await requireOpenEntryDate(tx, to.id, toDate, toCleared);
     const transfer = await tx.transfer.create({
       data: {
         householdId: auth.householdId,
@@ -126,7 +130,7 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
             {
               householdId: auth.householdId,
               accountId: from.id,
-              date,
+              date: fromDate,
               amountCents: -body.amountCents,
               currency: from.currency,
               memo,
@@ -136,7 +140,7 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
             {
               householdId: auth.householdId,
               accountId: to.id,
-              date,
+              date: toDate,
               amountCents: body.amountCents,
               currency: to.currency,
               memo,
@@ -164,23 +168,27 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
     const fromLeg = current.legs.find(leg => leg.accountId === current.fromAccountId);
     const toLeg = current.legs.find(leg => leg.accountId === current.toAccountId);
     if (!fromLeg || !toLeg || current.legs.length !== 2) throw new Problem(409, 'transfer_corrupt');
-    const common = { date, currency: from.currency, memo };
+    const common = { currency: from.currency, memo };
+    const defaultLegDate = (legDate: Date) => legDate.getTime() === current.date.getTime() ? date : legDate;
     const sharedChange = from.id !== current.fromAccountId || to.id !== current.toAccountId
       || amountCents !== current.amountCents || date.getTime() !== current.date.getTime() || memo !== current.memo;
     const legs = [
       { leg: fromLeg, next: {
         ...common,
         accountId: from.id,
+        date: body.fromDate === undefined ? defaultLegDate(fromLeg.date) : parseDay(body.fromDate),
         amountCents: -amountCents,
         cleared: body.fromCleared ?? body.cleared ?? fromLeg.cleared,
       } },
       { leg: toLeg, next: {
         ...common,
         accountId: to.id,
+        date: body.toDate === undefined ? defaultLegDate(toLeg.date) : parseDay(body.toDate),
         amountCents,
         cleared: body.toCleared ?? body.cleared ?? toLeg.cleared,
       } },
-    ].filter(({ leg, next }) => sharedChange || leg.cleared !== next.cleared);
+    ].filter(({ leg, next }) => sharedChange || leg.cleared !== next.cleared
+      || leg.date.getTime() !== next.date.getTime());
 
     if (legs.length === 0) return { status: 200, body: detail(current) };
     for (const { leg, next } of legs) await checkLegChange(tx, leg, next);
@@ -192,7 +200,7 @@ export function transferRoutes(app: FastifyInstance, settings: LedgerSettings) {
     }
     const transfer = await tx.transfer.update({
       where: { id: current.id },
-      data: { ...common, fromAccountId: from.id, toAccountId: to.id, amountCents, version: { increment: 1 } },
+      data: { ...common, date, fromAccountId: from.id, toAccountId: to.id, amountCents, version: { increment: 1 } },
       include: transferLegs,
     });
     await audit(tx, request.id, auth.memberId, 'transfer.updated', transfer.id);

@@ -59,6 +59,8 @@ test('an administrator records entries, pairs a transfer and locks a statement',
   await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Edit transfer', exact: true }).click();
   await expect(page.locator('#transfer-edit-amount')).toBeDisabled();
+  await expect(page.getByLabel('Sending posting date', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Receiving posting date', { exact: true })).toBeEditable();
   await expect(page.getByRole('checkbox', { name: 'Cleared in sending account' })).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: 'Cleared in receiving account' })).not.toBeChecked();
   await page.getByRole('checkbox', { name: 'Cleared in receiving account' }).check();

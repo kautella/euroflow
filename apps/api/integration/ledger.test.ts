@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { buildApp } from '../src/app.js';
 import { deriveKey, fingerprint } from '../src/access/keys.js';
@@ -59,6 +60,14 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
     update: { role: 'MEMBER', enabled: true, emailVerified: true, householdId: 1 },
   });
 
+  const secondAdmin = await adminDb.member.upsert({
+    where: { email: 'ledger-second-admin@example.test' },
+    create: {
+      email: 'ledger-second-admin@example.test', role: 'ADMIN', enabled: true, emailVerified: true, householdId: 1,
+    },
+    update: { role: 'ADMIN', enabled: true, emailVerified: true, householdId: 1 },
+  });
+
   async function sessionFor(memberId: string) {
     const token = randomBytes(32).toString('hex');
     const session = await adminDb.loginSession.create({
@@ -68,6 +77,7 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   }
   const adminAuth = await sessionFor(admin.id);
   const memberAuth = await sessionFor(member.id);
+  const secondAdminAuth = await sessionFor(secondAdmin.id);
 
   function get(url: string, cookie = adminAuth.cookie) {
     return app.inject({ url: '/api' + url, headers: { cookie } });
@@ -136,6 +146,11 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   const replayed = await write('POST', '/accounts', createCheckingKey, checkingBody);
   assert.equal(replayed.statusCode, 201);
   assert.deepEqual(replayed.json(), checking);
+  const renewedAdmin = await sessionFor(admin.id);
+  const renewedReplay = await write('POST', '/accounts', createCheckingKey, checkingBody,
+    renewedAdmin.cookie, renewedAdmin.id);
+  assert.equal(renewedReplay.statusCode, 201);
+  assert.deepEqual(renewedReplay.json(), checking);
   const conflicting = await write('POST', '/accounts', createCheckingKey, { ...checkingBody, name: 'Other' });
   assert.equal(conflicting.statusCode, 409);
   assert.equal(conflicting.json().error, 'idempotency_conflict');
@@ -171,14 +186,17 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   assert.equal(duplicatePayee.json().error, 'payee_exists');
   const createPayeeRace = await Promise.all([
     write('POST', '/payees', writeKey(), { name: 'Concurrent payee' }),
-    write('POST', '/payees', writeKey(), { name: 'Concurrent payee' }),
+    write('POST', '/payees', writeKey(), { name: 'Concurrent payee' }, secondAdminAuth.cookie, secondAdminAuth.id),
   ]);
   assert.deepEqual(createPayeeRace.map(response => response.statusCode).sort(), [201, 409]);
   assert.equal(createPayeeRace.find(response => response.statusCode === 409)!.json().error, 'payee_exists');
   const firstRename = created(await write('POST', '/payees', writeKey(), { name: 'First rename candidate' }));
   const secondRename = created(await write('POST', '/payees', writeKey(), { name: 'Second rename candidate' }));
-  const renamePayeeRace = await Promise.all([firstRename, secondRename].map(payee =>
-    write('PATCH', `/payees/${payee.id}`, writeKey(), { version: payee.version, name: 'Same new name' })));
+  const renamePayeeRace = await Promise.all([firstRename, secondRename].map((payee, index) => {
+    const auth = index === 0 ? adminAuth : secondAdminAuth;
+    return write('PATCH', `/payees/${payee.id}`, writeKey(), { version: payee.version, name: 'Same new name' },
+      auth.cookie, auth.id);
+  }));
   assert.deepEqual(renamePayeeRace.map(response => response.statusCode).sort(), [200, 409]);
   assert.equal(renamePayeeRace.find(response => response.statusCode === 409)!.json().error, 'payee_exists');
   const stalePayee = await write('PATCH', `/payees/${grocer.id}`, writeKey(), {
@@ -449,20 +467,23 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
     fixtures.push(created(await write('POST', '/accounts', writeKey(), { name, type: 'CHECKING', currency: 'EUR' })));
   }
   const [sender, recipient, alternateSender, alternateRecipient] = fixtures;
-  const upcoming = '2027-01-15';
-  const createTransfer = async (fromAccountId: string, toAccountId: string, fromCleared = false) => created(
-    await write('POST', '/transfers', writeKey(), {
-      fromAccountId, toAccountId, date: upcoming, amountCents: 100, fromCleared, toCleared: false,
+  const upcoming = '2027-01-31';
+  const nextMonth = '2027-02-01';
+  const createTransfer = async (fromAccountId: string, toAccountId: string, fromCleared = false, toDate?: string) =>
+    created(await write('POST', '/transfers', writeKey(), {
+      fromAccountId, toAccountId, date: upcoming, amountCents: 100, fromCleared, toCleared: false, toDate,
     }));
   const paired = await createTransfer(sender.id, recipient.id, true);
-  const reversePair = await createTransfer(alternateSender.id, alternateRecipient.id);
+  const reversePair = await createTransfer(alternateSender.id, alternateRecipient.id, false, nextMonth);
+  assert.equal(reversePair.fromDate, upcoming);
+  assert.equal(reversePair.toDate, nextMonth);
   const pairChanges = await Promise.all([
     write('PATCH', `/transfers/${paired.id}`, writeKey(), {
       version: paired.version, fromAccountId: alternateSender.id, toAccountId: alternateRecipient.id,
     }),
     write('PATCH', `/transfers/${reversePair.id}`, writeKey(), {
       version: reversePair.version, fromAccountId: sender.id, toAccountId: recipient.id,
-    }),
+    }, secondAdminAuth.cookie, secondAdminAuth.id),
   ]);
   assert.deepEqual(pairChanges.map(response => response.statusCode), [200, 200]);
   const moved = pairChanges[0].json();
@@ -474,21 +495,43 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
     accountId: alternateSender.id, statementDate: upcoming, statementBalanceCents: -100,
   }));
   assert.equal(lockSent.lockedEntryCount, 1);
+  const lockReceivedJanuary = created(await write('POST', '/reconciliations', writeKey(), {
+    accountId: alternateRecipient.id, statementDate: upcoming, statementBalanceCents: 0,
+  }));
+  assert.equal(lockReceivedJanuary.lockedEntryCount, 0);
+  const senderBefore = (await account(alternateSender.id)).entries[0];
   assert.equal((await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
     version: moved.version, amountCents: 200,
   })).json().error, 'entry_locked');
   assert.equal((await write('DELETE', `/transfers/${moved.id}`, writeKey(), {
     version: moved.version,
   })).json().error, 'entry_locked');
-  const clearedReceived = await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
+  assert.equal((await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
     version: moved.version, toCleared: true,
+  })).json().error, 'statement_locked');
+  assert.equal((await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
+    version: moved.version, fromDate: nextMonth,
+  })).json().error, 'entry_locked');
+  const clearedReceived = await write('PATCH', `/transfers/${moved.id}`, writeKey(), {
+    version: moved.version, toDate: nextMonth, toCleared: true,
   });
   assert.equal(clearedReceived.statusCode, 200, clearedReceived.body);
   assert.equal(clearedReceived.json().fromLocked, true);
   assert.equal(clearedReceived.json().toCleared, true);
+  assert.equal(clearedReceived.json().fromDate, upcoming);
+  assert.equal(clearedReceived.json().toDate, nextMonth);
+  const senderAfter = (await account(alternateSender.id)).entries[0];
+  assert.equal(senderAfter.version, senderBefore.version);
+  assert.equal(senderAfter.date, upcoming);
+  assert.equal(senderAfter.reconciliationId, lockSent.id);
   assert.equal((await account(alternateSender.id)).account.clearedBalanceCents, -100);
   assert.equal((await account(alternateRecipient.id)).account.clearedBalanceCents, 100);
+  const lockReceivedFebruary = created(await write('POST', '/reconciliations', writeKey(), {
+    accountId: alternateRecipient.id, statementDate: nextMonth, statementBalanceCents: 100,
+  }));
+  assert.equal(lockReceivedFebruary.lockedEntryCount, 1);
   const outstanding = pairChanges[1].json();
+  assert.equal(outstanding.toDate, nextMonth);
   assert.equal((await write('PATCH', `/transfers/${outstanding.id}`, writeKey(), {
     version: outstanding.version, fromAccountId: alternateSender.id, fromCleared: true,
   })).json().error, 'statement_locked');
@@ -499,6 +542,39 @@ test('ledger accounts, payees, transactions, transfers and reconciliation', { ti
   assert.equal((await write('PATCH', `/accounts/${reconcileAccount.id}`, writeKey(), {
     version: reconciledAccount.version, openingBalanceCents: 20_000,
   })).json().error, 'account_reconciled');
+
+  const confirmedKey = writeKey();
+  const confirmedBody = { name: 'Write before demotion' };
+  created(await write('POST', '/payees', confirmedKey, confirmedBody, secondAdminAuth.cookie, secondAdminAuth.id));
+  const blockedKey = writeKey();
+  const blockedBody = { name: 'Write after demotion' };
+  const { queuedWrite, waitedForRevocation } = await adminDb.$transaction(async tx => {
+    const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+    await tx.member.update({ where: { id: secondAdmin.id }, data: { role: 'MEMBER' } });
+    let completed = false;
+    const response = write('POST', '/payees', blockedKey, blockedBody, secondAdminAuth.cookie, secondAdminAuth.id)
+      .finally(() => { completed = true; });
+    const deadline = Date.now() + 2_000;
+    while (!completed && Date.now() < deadline) {
+      const [{ blocked }] = await adminDb.$queryRaw<{ blocked: boolean }[]>`
+        SELECT EXISTS (
+          SELECT FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))
+        ) AS blocked`;
+      if (blocked) return { queuedWrite: response, waitedForRevocation: true };
+      await delay(10);
+    }
+    return { queuedWrite: response, waitedForRevocation: false };
+  });
+  const denied = await queuedWrite;
+  assert.equal(waitedForRevocation, true);
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().error, 'admin_required');
+  assert.equal(await adminDb.payee.count({ where: { name: blockedBody.name } }), 0);
+  assert.equal(await adminDb.mutation.count({ where: { key: blockedKey } }), 0);
+  const deniedReplay = await write('POST', '/payees', confirmedKey, confirmedBody,
+    secondAdminAuth.cookie, secondAdminAuth.id);
+  assert.equal(deniedReplay.statusCode, 403);
+  assert.equal(deniedReplay.json().error, 'admin_required');
 
   const events = new Set((await adminDb.auditEntry.findMany({ where: { actorId: admin.id } }))
     .map(entry => entry.event));

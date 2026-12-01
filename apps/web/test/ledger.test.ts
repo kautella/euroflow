@@ -30,29 +30,43 @@ test('format cent balances without floating point drift', () => {
   assert.equal(money(999_999_999, 'EUR'), '€9,999,999.99');
 });
 
-test('a lost ledger response replays the original request without a second write', async t => {
-  const writer = createLedgerWriter();
-  const calls: { path: string; method?: string; key: string | null; body?: BodyInit | null }[] = [];
-  const applied = new Set<string>();
-  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
-    const key = new Headers(options.headers).get('X-Idempotency-Key');
-    calls.push({ path, method: options.method, key, body: options.body });
-    assert.ok(key);
-    if (!applied.has(key)) {
-      applied.add(key);
-      throw new TypeError('Response lost after commit');
+for (const retry of ['retry button', 'form resubmission']) {
+  test(`a lost ledger response replays under a new session via ${retry}`, async t => {
+    const writer = createLedgerWriter();
+    const calls: { path: string; method?: string; key: string | null; body?: BodyInit | null }[] = [];
+    const sessions: (string | null)[] = [];
+    const applied = new Set<string>();
+    t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+      const headers = new Headers(options.headers);
+      const key = headers.get('X-Idempotency-Key');
+      sessions.push(headers.get('X-Euroflow-Session'));
+      calls.push({ path, method: options.method, key, body: options.body });
+      assert.ok(key);
+      if (!applied.has(key)) {
+        applied.add(key);
+        throw new TypeError('Response lost after commit');
+      }
+      return Response.json({ id: 'synthetic-entry' }, { status: 201 });
+    });
+    const body = { accountId: 'synthetic-account', amountCents: 1234 };
+    const confirmed = t.mock.fn();
+    const first = { memberId: 'original-actor', sessionId: 'original-session' };
+    const renewed = { ...first, sessionId: 'renewed-session' };
+    const other = { memberId: 'different-actor', sessionId: 'different-session' };
+    await assert.rejects(writer.write('/transactions', 'POST', body, first, confirmed), /Response lost/);
+    assert.equal(writer.hasPending(first.memberId), true);
+    assert.equal(writer.hasPending(other.memberId), false);
+    await assert.rejects(writer.write('/transactions', 'POST', { ...body, amountCents: 500 }, renewed), /write_pending/);
+    assert.equal(await writer.retry(other), false);
+    if (retry === 'retry button') {
+      assert.equal(await writer.retry(renewed), true);
+    } else {
+      await writer.write('/transactions', 'POST', body, renewed);
     }
-    return Response.json({ id: 'synthetic-entry' }, { status: 201 });
+    assert.deepEqual(calls, [calls[0], calls[0]]);
+    assert.deepEqual(sessions, [first.sessionId, renewed.sessionId]);
+    assert.equal(confirmed.mock.callCount(), 0);
+    assert.equal(applied.size, 1);
+    assert.equal(writer.hasPending(first.memberId), false);
   });
-  const body = { accountId: 'synthetic-account', amountCents: 1234 };
-  const confirmed = t.mock.fn();
-  await assert.rejects(writer.write('/transactions', 'POST', body, 'session', confirmed), /Response lost/);
-  assert.equal(writer.hasPending('session'), true);
-  await assert.rejects(writer.write('/transactions', 'POST', { ...body, amountCents: 500 }, 'session'), /write_pending/);
-  assert.equal(await writer.retry('different session'), false);
-  assert.equal(await writer.retry('session'), true);
-  assert.deepEqual(calls, [calls[0], calls[0]]);
-  assert.equal(confirmed.mock.callCount(), 1);
-  assert.equal(applied.size, 1);
-  assert.equal(writer.hasPending('session'), false);
-});
+}

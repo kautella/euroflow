@@ -24,7 +24,7 @@ export function Shell() {
   });
   const { refetch } = access;
   const [ledgerWriter] = useState(createLedgerWriter);
-  const [pendingLedgerSession, setPendingLedgerSession] = useState<string>();
+  const [pendingLedgerActors, setPendingLedgerActors] = useState(() => new Set<string>());
   const [retryingLedger, setRetryingLedger] = useState(false);
   const [retryMessage, setRetryMessage] = useState<{ session: string; text: string; tone: 'error' | 'notice' }>();
   const [lostAt, setLostAt] = useState(0);
@@ -82,27 +82,39 @@ export function Shell() {
       checking={!state && access.isFetching} check={refetch} run={run} />;
   }
 
+  const actor = { memberId: identity.member.id, sessionId };
+
+  function updatePendingLedger() {
+    const pending = ledgerWriter.hasPending(actor.memberId);
+    setPendingLedgerActors(previous => {
+      const next = new Set(previous);
+      if (pending) next.add(actor.memberId);
+      else next.delete(actor.memberId);
+      return next;
+    });
+  }
+
   async function writeLedger(path: string, method: 'POST' | 'PATCH' | 'DELETE', body: object,
     onRetryConfirmed?: () => void) {
     setRetryMessage(undefined);
     try {
-      await run(() => ledgerWriter.write(path, method, body, sessionId!, onRetryConfirmed));
+      await run(() => ledgerWriter.write(path, method, body, actor, onRetryConfirmed));
     } finally {
-      setPendingLedgerSession(ledgerWriter.hasPending(sessionId!) ? sessionId : undefined);
+      updatePendingLedger();
     }
   }
 
   async function retryLedger() {
     setRetryingLedger(true);
     try {
-      if (!await run(() => ledgerWriter.retry(sessionId!))) return;
-      setRetryMessage({ session: sessionId!, text: 'Previous ledger write confirmed.', tone: 'notice' });
+      if (!await run(() => ledgerWriter.retry(actor))) return;
+      setRetryMessage({ session: actor.sessionId, text: 'Previous ledger write confirmed.', tone: 'notice' });
       await queryClient.invalidateQueries({ predicate: query =>
         ['accounts', 'account', 'payees'].includes(String(query.queryKey[0])) && query.queryKey[1] === sessionId });
     } catch (error) {
-      setRetryMessage({ session: sessionId!, text: describe(error), tone: 'error' });
+      setRetryMessage({ session: actor.sessionId, text: describe(error), tone: 'error' });
     } finally {
-      setPendingLedgerSession(ledgerWriter.hasPending(sessionId!) ? sessionId : undefined);
+      updatePendingLedger();
       setRetryingLedger(false);
     }
   }
@@ -147,7 +159,7 @@ export function Shell() {
       </aside>
       <main className="content" id="content" tabIndex={-1}>
         {!connected && <Notice tone="warning">Offline · read-only. You can view information already loaded in this tab. Reconnect to the home server to make changes.</Notice>}
-        {pendingLedgerSession === sessionId && <Notice tone="warning">
+        {identity.member.role === 'ADMIN' && pendingLedgerActors.has(actor.memberId) && <Notice tone="warning">
           The previous ledger write has an unknown outcome.{' '}
           <Button disabled={!connected || retryingLedger} onClick={retryLedger}>Retry previous write</Button>
         </Notice>}

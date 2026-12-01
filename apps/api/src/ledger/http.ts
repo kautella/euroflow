@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AccessSettings } from '../access/http.js';
-import { boundToSession, cookieName, currentSession } from '../access/repository.js';
+import { boundToSession, cookieName, currentSession, lockMember } from '../access/repository.js';
 import type { HouseholdRole, Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { Prisma as PrismaRuntime } from '../generated/prisma/client.js';
 
@@ -98,7 +98,11 @@ export async function write(settings: LedgerSettings, request: FastifyRequest, r
     const digest = fingerprint(request);
     const path = request.url.split('?')[0].slice(0, 512);
     const outcome = await settings.db.$transaction(async tx => {
-      const auth = await authorize(tx, request, ledgerCookie(settings.origin), admin);
+      const cookie = ledgerCookie(settings.origin);
+      const caller = await authorize(tx, request, cookie, admin);
+      if (admin) bind(request, caller);
+      await lockMember(tx, 'id', caller.memberId);
+      const auth = await authorize(tx, request, cookie, admin);
       if (admin) bind(request, auth);
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(834795, ${lockNumber(auth.householdId, key)}::int)::text`;
       const prior = await tx.mutation.findUnique({

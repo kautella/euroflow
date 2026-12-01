@@ -28,6 +28,7 @@ export type Account = {
 export type Payee = { id: string; name: string; version: number; createdAt: string; updatedAt: string };
 export type Transfer = {
   id: string; fromAccountId: string; toAccountId: string; date: string; amountCents: number;
+  fromDate: string; toDate: string;
   currency: string; memo: string | null; fromCleared: boolean; toCleared: boolean;
   fromLocked: boolean; toLocked: boolean; version: number; createdAt: string; updatedAt: string;
 };
@@ -88,58 +89,56 @@ async function sendRequest<T>(path: string, method: string, body?: string, sessi
 }
 
 type LedgerMethod = 'POST' | 'PATCH' | 'DELETE';
+type LedgerActor = { memberId: string; sessionId: string };
 type LedgerWrite = {
-  path: string; method: LedgerMethod; body: string; session: string; key: string; onRetryConfirmed?: () => void;
+  path: string; method: LedgerMethod; body: string; key: string;
+  sessionId: string; onRetryConfirmed?: () => void;
 };
 
 export function createLedgerWriter() {
-  let pending: LedgerWrite | undefined;
+  const pending = new Map<string, LedgerWrite>();
   let sending = false;
-  let uncertain = false;
 
-  async function send(operation: LedgerWrite) {
+  async function send(operation: LedgerWrite, actor: LedgerActor) {
     if (sending) throw new RequestError(409, 'write_in_progress');
     sending = true;
-    pending = operation;
     try {
-      await sendRequest(operation.path, operation.method, operation.body, operation.session, operation.key);
-      pending = undefined;
+      await sendRequest(operation.path, operation.method, operation.body, actor.sessionId, operation.key);
+      pending.delete(actor.memberId);
     } catch (error) {
       const sessionRejected = error instanceof RequestError
         && (error.status === 401 || error.status === 403 || error.reason === 'session_mismatch');
-      if (linkFailed(error) || (uncertain && sessionRejected)) {
-        uncertain = true;
-      } else {
-        pending = undefined;
+      if (linkFailed(error)) {
+        pending.set(actor.memberId, operation);
+      } else if (!sessionRejected) {
+        pending.delete(actor.memberId);
       }
       throw error;
     } finally {
       sending = false;
-      if (!pending) uncertain = false;
     }
   }
 
   return {
-    hasPending(session: string) {
-      return uncertain && pending?.session === session;
+    hasPending(memberId: string) {
+      return pending.has(memberId);
     },
-    async write(path: string, method: LedgerMethod, body: object, session: string, onRetryConfirmed?: () => void) {
-      if (sending) throw new RequestError(409, 'write_in_progress');
+    async write(path: string, method: LedgerMethod, body: object, actor: LedgerActor, onRetryConfirmed?: () => void) {
       const serialized = JSON.stringify(body);
-      if (pending?.session === session) {
-        if (pending.path !== path || pending.method !== method || pending.body !== serialized) {
+      const operation = pending.get(actor.memberId);
+      if (operation) {
+        if (operation.path !== path || operation.method !== method || operation.body !== serialized) {
           throw new RequestError(409, 'write_pending');
         }
-        return send(pending);
+        return send(operation, actor);
       }
-      uncertain = false;
-      return send({ path, method, body: serialized, session, key: writeKey(), onRetryConfirmed });
+      return send({ path, method, body: serialized, sessionId: actor.sessionId, key: writeKey(), onRetryConfirmed }, actor);
     },
-    async retry(session: string) {
-      if (!uncertain || pending?.session !== session || sending) return false;
-      const operation = pending;
-      await send(operation);
-      operation.onRetryConfirmed?.();
+    async retry(actor: LedgerActor) {
+      const operation = pending.get(actor.memberId);
+      if (!operation || sending) return false;
+      await send(operation, actor);
+      if (operation.sessionId === actor.sessionId) operation.onRetryConfirmed?.();
       return true;
     },
   };
