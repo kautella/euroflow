@@ -8,7 +8,12 @@ const windowMs = 10 * 60_000;
 
 type DB = Prisma.TransactionClient;
 type Event = 'household.created' | 'member.added' | 'member.role_changed' | 'member.disabled'
-  | 'member.enabled' | 'session.opened' | 'session.revoked' | 'secret.set' | 'secret.deleted';
+  | 'member.enabled' | 'session.opened' | 'session.revoked' | 'secret.set' | 'secret.deleted'
+  | 'account.created' | 'account.updated' | 'account.deleted'
+  | 'payee.created' | 'payee.updated' | 'payee.deleted'
+  | 'transaction.created' | 'transaction.updated' | 'transaction.deleted'
+  | 'transfer.created' | 'transfer.updated' | 'transfer.deleted'
+  | 'reconciliation.locked' | 'reconciliation.reopened' | 'ledger.adjustment';
 
 export function record(db: DB, requestId: string, actorId: string, event: Event, target: string) {
   return db.auditEntry.create({ data: { requestId, actorId, event, target } });
@@ -91,7 +96,7 @@ export function currentSession(db: DB, request: FastifyRequest, name: string) {
   return db.loginSession.findUnique({
     where: { fingerprint: fingerprint(token), revokedAt: null, expiresAt: { gt: new Date() }, member: { enabled: true } },
     select: {
-      id: true, expiresAt: true, member: { select: { id: true, email: true, role: true, household: { select: { name: true } } } },
+      id: true, expiresAt: true, member: { select: { id: true, email: true, role: true, household: { select: { id: true, name: true } } } },
     },
   });
 }

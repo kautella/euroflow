@@ -37,7 +37,7 @@ export function Shell() {
       // The server rejected this session: drop the signed-in view and its private
       // cache now, even if the follow-up status check cannot reach the server.
       queryClient.removeQueries({ predicate: query =>
-        ['members', 'sessions'].includes(String(query.queryKey[0])) });
+        ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0])) });
       queryClient.setQueryData<AccessState>(['access'], previous => previous && {
         ...previous, phase: 'login', identity: null, setupAvailable: false,
       });
@@ -58,7 +58,8 @@ export function Shell() {
 
   useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
-      ['members', 'sessions'].includes(String(query.queryKey[0])) && query.queryKey[1] !== sessionId });
+      ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0]))
+      && query.queryKey[1] !== sessionId });
     setSignOutError('');
   }, [queryClient, sessionId]);
 
@@ -99,6 +100,8 @@ export function Shell() {
         <header className="sidebar-title"><Brand /><p>{identity.household}</p></header>
         <nav aria-label="Main navigation">
           <Link to="/" activeOptions={{ exact: true }}>Status</Link>
+          <Link to="/accounts">Accounts</Link>
+          <Link to="/payees">Payees</Link>
           <Link to="/household">Household</Link>
           <Link to="/sessions">Sessions</Link>
         </nav>

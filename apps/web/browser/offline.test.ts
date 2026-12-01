@@ -1,35 +1,10 @@
 import { expect, test } from '@playwright/test';
+import { signIn } from './session';
 
-const inbox = process.env.EUROFLOW_BROWSER_MAIL_URL ?? 'http://127.0.0.1:8025';
 const admin = 'ComposeAdmin@example.test';
 
-type Message = { ID: string; To: { Address: string }[] };
-
 test('the loaded roster becomes read-only offline and editing returns on reconnect', async ({ context, page, request }) => {
-  async function adminMessageIds() {
-    const response = await request.get(inbox + '/api/v1/messages');
-    expect(response.ok()).toBe(true);
-    const { messages } = await response.json() as { messages: Message[] };
-    return messages.filter(message => message.To.some(recipient => recipient.Address === admin)).map(message => message.ID);
-  }
-
-  await page.goto('/#/household');
-  await expect(page.getByRole('heading', { name: 'Sign in to Euroflow' })).toBeVisible();
-  const previous = new Set(await adminMessageIds());
-  await page.getByRole('textbox', { name: 'Email address' }).fill(admin);
-  await page.getByRole('button', { name: 'Send code' }).click();
-
-  let code: string | undefined;
-  await expect.poll(async () => {
-    const id = (await adminMessageIds()).find(id => !previous.has(id));
-    if (!id) return '';
-    const message = await request.get(inbox + '/api/v1/message/' + id);
-    expect(message.ok()).toBe(true);
-    code = /Euroflow access code: (?<code>\d{8})/.exec((await message.json()).Text)?.groups?.code;
-    return code ?? '';
-  }).toMatch(/^\d{8}$/);
-  await page.getByRole('textbox', { name: 'One-time code' }).fill(code!);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await signIn(page, request, admin, '/#/household');
 
   const roster = page.getByRole('region', { name: 'Household members' });
   const member = roster.getByRole('rowheader').filter({ hasText: admin });
