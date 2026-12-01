@@ -67,3 +67,64 @@ test('an administrator records entries, pairs a transfer and locks a statement',
   await page.getByRole('button', { name: 'Save transfer' }).click();
   await expect(page.getByText('Transfer updated.')).toBeVisible();
 });
+
+test('a committed write can be retried after reloading the same tab', async ({ page, request }) => {
+  await signIn(page, request, admin, '/#/accounts');
+  const stamp = Date.now().toString(36);
+  const accountName = `Browser retry ${stamp}`;
+  const entryMemo = `Uncertain entry ${stamp}`;
+
+  await page.getByRole('textbox', { name: 'Name' }).fill(accountName);
+  await page.getByRole('combobox', { name: 'Type' }).selectOption('CHECKING');
+  await expect(page.getByRole('textbox', { name: 'ISO currency' })).toHaveValue('EUR');
+  await page.getByRole('textbox', { name: 'Opening balance' }).fill('0.00');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByText('Account created.')).toBeVisible();
+  await page.getByRole('row').filter({ hasText: accountName })
+    .getByRole('link', { name: 'Open register' }).click();
+  await expect(page.getByRole('heading', { name: accountName })).toBeVisible();
+
+  let requests = 0;
+  let loseFirstResponse = true;
+  await page.route('**/api/transactions', async route => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    requests++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(201);
+    if (loseFirstResponse) {
+      loseFirstResponse = false;
+      await route.abort('failed');
+      return;
+    }
+    await route.fulfill({ response });
+  });
+
+  await page.locator('#entry-amount').fill('12.34');
+  await page.locator('#entry-memo').fill(entryMemo);
+  await page.getByRole('button', { name: 'Add entry' }).click();
+  await expect(page.getByRole('button', { name: 'Retry previous write' })).toBeVisible();
+  const storedOperation = await page.evaluate(() => {
+    const key = Object.keys(sessionStorage).find(item => item.startsWith('euroflow:pending-ledger-write:'));
+    return key ? JSON.parse(sessionStorage.getItem(key)!) as Record<string, unknown> : null;
+  });
+  expect(storedOperation).not.toBeNull();
+  expect(Object.keys(storedOperation!).sort()).toEqual(['body', 'key', 'method', 'path']);
+  await expect.poll(() => requests).toBe(1);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Retry previous write' })).toBeVisible();
+  const register = page.getByRole('region', { name: `Register for ${accountName}` });
+  await expect(register.getByText(entryMemo, { exact: true })).toHaveCount(1);
+  expect(requests).toBe(1);
+
+  await page.getByRole('button', { name: 'Retry previous write' }).click();
+  await expect(page.getByText('Previous ledger write confirmed.')).toBeVisible();
+  await expect(register.getByText(entryMemo, { exact: true })).toHaveCount(1);
+  expect(requests).toBe(2);
+  const remaining = await page.evaluate(() =>
+    Object.keys(sessionStorage).filter(item => item.startsWith('euroflow:pending-ledger-write:')));
+  expect(remaining).toEqual([]);
+});

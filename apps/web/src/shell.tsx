@@ -61,6 +61,18 @@ export function Shell() {
   }, [refetch]);
 
   useEffect(() => {
+    const memberId = identity?.member.id;
+    if (!memberId) return;
+    const pending = ledgerWriter.hasPending(memberId);
+    setPendingLedgerActors(previous => {
+      const next = new Set(previous);
+      if (pending) next.add(memberId);
+      else next.delete(memberId);
+      return next;
+    });
+  }, [identity?.member.id, ledgerWriter]);
+
+  useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
       ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0]))
       && query.queryKey[1] !== sessionId });

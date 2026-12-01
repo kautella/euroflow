@@ -94,25 +94,85 @@ type LedgerWrite = {
   path: string; method: LedgerMethod; body: string; key: string;
   sessionId: string; onRetryConfirmed?: () => void;
 };
+type PendingStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type StoredLedgerWrite = Pick<LedgerWrite, 'path' | 'method' | 'body' | 'key'>;
 
-export function createLedgerWriter() {
+function pendingKey(memberId: string) {
+  return `euroflow:pending-ledger-write:${memberId}`;
+}
+
+function storedLedgerWrite(value: unknown): StoredLedgerWrite | null {
+  if (!value || typeof value !== 'object') return null;
+  const operation = value as Partial<StoredLedgerWrite>;
+  if (typeof operation.path !== 'string' || !operation.path.startsWith('/')) return null;
+  if (operation.method !== 'POST' && operation.method !== 'PATCH' && operation.method !== 'DELETE') return null;
+  if (typeof operation.body !== 'string' || typeof operation.key !== 'string') return null;
+  return { path: operation.path, method: operation.method, body: operation.body, key: operation.key };
+}
+
+export function createLedgerWriter(storage?: PendingStorage | null) {
   const pending = new Map<string, LedgerWrite>();
   let sending = false;
+  let browserStorage = storage ?? null;
+  let persistenceRequired = storage !== undefined && storage !== null;
+  let storageFailed = false;
+  if (storage === undefined && typeof window !== 'undefined') {
+    persistenceRequired = true;
+    try { browserStorage = window.sessionStorage; } catch { storageFailed = true; }
+  }
+
+  function getPending(memberId: string) {
+    const current = pending.get(memberId);
+    if (current || !browserStorage || storageFailed) return current;
+    try {
+      const saved = browserStorage.getItem(pendingKey(memberId));
+      if (!saved) return undefined;
+      const operation = storedLedgerWrite(JSON.parse(saved));
+      if (!operation) {
+        browserStorage.removeItem(pendingKey(memberId));
+        return undefined;
+      }
+      const restored: LedgerWrite = { ...operation, sessionId: '' };
+      pending.set(memberId, restored);
+      return restored;
+    } catch {
+      storageFailed = true;
+      return undefined;
+    }
+  }
+
+  function savePending(memberId: string, operation: LedgerWrite) {
+    if (storageFailed || (persistenceRequired && !browserStorage)) {
+      throw new RequestError(409, 'retry_storage_unavailable');
+    }
+    if (browserStorage) {
+      try {
+        const stored: StoredLedgerWrite = {
+          path: operation.path, method: operation.method, body: operation.body, key: operation.key,
+        };
+        browserStorage.setItem(pendingKey(memberId), JSON.stringify(stored));
+      } catch {
+        storageFailed = true;
+        throw new RequestError(409, 'retry_storage_unavailable');
+      }
+    }
+    pending.set(memberId, operation);
+  }
+
+  function clearPending(memberId: string) {
+    pending.delete(memberId);
+    try { browserStorage?.removeItem(pendingKey(memberId)); } catch { /* The server result is already known. */ }
+  }
 
   async function send(operation: LedgerWrite, actor: LedgerActor) {
     if (sending) throw new RequestError(409, 'write_in_progress');
+    savePending(actor.memberId, operation);
     sending = true;
     try {
       await sendRequest(operation.path, operation.method, operation.body, actor.sessionId, operation.key);
-      pending.delete(actor.memberId);
+      clearPending(actor.memberId);
     } catch (error) {
-      const sessionRejected = error instanceof RequestError
-        && (error.status === 401 || error.status === 403 || error.reason === 'session_mismatch');
-      if (linkFailed(error)) {
-        pending.set(actor.memberId, operation);
-      } else if (!sessionRejected) {
-        pending.delete(actor.memberId);
-      }
+      if (!linkFailed(error)) clearPending(actor.memberId);
       throw error;
     } finally {
       sending = false;
@@ -121,11 +181,11 @@ export function createLedgerWriter() {
 
   return {
     hasPending(memberId: string) {
-      return pending.has(memberId);
+      return !!getPending(memberId);
     },
     async write(path: string, method: LedgerMethod, body: object, actor: LedgerActor, onRetryConfirmed?: () => void) {
       const serialized = JSON.stringify(body);
-      const operation = pending.get(actor.memberId);
+      const operation = getPending(actor.memberId);
       if (operation) {
         if (operation.path !== path || operation.method !== method || operation.body !== serialized) {
           throw new RequestError(409, 'write_pending');
@@ -135,7 +195,7 @@ export function createLedgerWriter() {
       return send({ path, method, body: serialized, sessionId: actor.sessionId, key: writeKey(), onRetryConfirmed }, actor);
     },
     async retry(actor: LedgerActor) {
-      const operation = pending.get(actor.memberId);
+      const operation = getPending(actor.memberId);
       if (!operation || sending) return false;
       await send(operation, actor);
       if (operation.sessionId === actor.sessionId) operation.onRetryConfirmed?.();
@@ -171,6 +231,7 @@ const messages: Record<string, string> = {
   session_mismatch: 'This tab shows a different sign-in session. Reload the page before making changes.',
   idempotency_key_required: 'This change could not be retried safely. Reload and try again.',
   idempotency_conflict: 'A retry key was reused with different values. Reload and try again.',
+  retry_storage_unavailable: 'This browser cannot safely keep the write for retry. Enable session storage and try again.',
   stale_record: 'This record changed in another tab or earlier edit. Reload to see the current values.',
   invalid_money: 'Enter a non-zero amount in euros.',
   invalid_date: 'Enter a valid date.',
