@@ -1,0 +1,75 @@
+name: Foundation
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  compose:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: compose.yaml:.github/compose.ci.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure disposable database
+        run: sh scripts/init-env.sh
+      - name: Start from an empty volume
+        run: docker compose up --build --wait --wait-timeout 120
+      - name: Check web, API and migration history
+        run: sh scripts/smoke-compose.sh
+      - name: Check readiness during a database stall and recovery
+        run: |
+          address=$(docker compose port app 3000)
+          ready_url="http://$address/api/ready"
+          expect_status() {
+            actual=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$ready_url")
+            test "$actual" = "$1"
+          }
+          expect_status 200
+          trap 'docker compose unpause db' EXIT
+          trap 'exit 1' HUP INT TERM
+          docker compose pause db
+          expect_status 503
+          docker compose unpause db
+          trap - EXIT HUP INT TERM
+          expect_status 200
+      - name: Restore a missing login and preserve migration history
+        run: |
+          migration_id() {
+            docker compose exec -T db psql -U euroflow -d euroflow -Atc \
+              "SELECT id FROM _prisma_migrations WHERE migration_name = '20261201000000_foundation'"
+          }
+          original=$(migration_id)
+          docker compose run --rm --no-deps provision
+          docker compose stop app
+          docker compose exec -T db psql -U euroflow -d euroflow -v ON_ERROR_STOP=1 -c 'DROP ROLE euroflow_app'
+          docker compose down
+          docker compose up --wait --wait-timeout 120
+          sh scripts/smoke-compose.sh
+          test "$(migration_id)" = "$original"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove disposable CI stack
+        if: always()
+        run: docker compose down --volumes

@@ -1,0 +1,6 @@
+.git
+**/.brain/
+**/.env*
+**/node_modules/
+**/dist/
+apps/api/src/generated/
