@@ -35,6 +35,22 @@ jobs:
         run: docker compose up --build --wait --wait-timeout 120
       - name: Check web, API and migration history
         run: sh scripts/smoke-compose.sh
+      - name: Check readiness during a database stall and recovery
+        run: |
+          address=$(docker compose port app 3000)
+          ready_url="http://$address/api/ready"
+          expect_status() {
+            actual=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$ready_url")
+            test "$actual" = "$1"
+          }
+          expect_status 200
+          trap 'docker compose unpause db' EXIT
+          trap 'exit 1' HUP INT TERM
+          docker compose pause db
+          expect_status 503
+          docker compose unpause db
+          trap - EXIT HUP INT TERM
+          expect_status 200
       - name: Recreate services with the same database
         run: |
           migration_id() {

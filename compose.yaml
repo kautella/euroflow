@@ -5,15 +5,25 @@ services:
       POSTGRES_DB: euroflow
       POSTGRES_USER: euroflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a hex POSTGRES_PASSWORD in .env}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set a hex APP_DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./scripts/create-app-role.sql:/docker-entrypoint-initdb.d/create-app-role.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "euroflow", "-d", "euroflow"]
       interval: 3s
       timeout: 3s
       retries: 20
+
+  provision:
+    image: postgres:17-bookworm
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set a hex POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set a hex APP_DB_PASSWORD in .env}
+    volumes:
+      - ./scripts/create-app-role.sql:/setup/create-app-role.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["psql", "-X", "-h", "db", "-U", "euroflow", "-d", "euroflow", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-f", "/setup/create-app-role.sql"]
 
   migrate:
     image: ${COMPOSE_PROJECT_NAME}-app
@@ -21,8 +31,8 @@ services:
     environment:
       DATABASE_URL: "postgresql://euroflow:${POSTGRES_PASSWORD:?Set a hex POSTGRES_PASSWORD in .env}@db:5432/euroflow"
     depends_on:
-      db:
-        condition: service_healthy
+      provision:
+        condition: service_completed_successfully
     command: ["npm", "run", "db:deploy"]
 
   app:

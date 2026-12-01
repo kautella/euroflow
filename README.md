@@ -27,22 +27,17 @@ docker compose down
 docker compose up --build --wait
 ```
 
-Compose preserves the named PostgreSQL volume across these commands. Keep the original `.env` with that volume. The setup script refuses to overwrite an existing `.env`. PostgreSQL initializes the administrative login and the unprivileged `euroflow_app` login when it creates the volume. Migrations use the administrative login. The API receives only the application login. Removing the volume deletes the database.
+Compose preserves the named PostgreSQL volume across these commands. Keep the original `.env` with that volume. The setup script refuses to overwrite an existing `.env`. PostgreSQL initializes the administrative login when it creates the volume. Provisioning and migrations use that login. The API receives only the unprivileged `euroflow_app` login. Removing the volume deletes the database.
 
-If upgrading a volume created with only `POSTGRES_PASSWORD`, keep its existing value. Add an `APP_DB_PASSWORD` entry to `.env` using a fresh value from `openssl rand -hex 24`. Create the application login once before starting the rest of the stack.
+If upgrading a volume created with only `POSTGRES_PASSWORD`, keep its existing value. Add an `APP_DB_PASSWORD` entry to `.env` using a fresh value from `openssl rand -hex 24`, then use the normal startup command.
 
-```sh
-docker compose up -d --wait db
-docker compose exec -T db psql -v ON_ERROR_STOP=1 -U euroflow -d euroflow -f /docker-entrypoint-initdb.d/create-app-role.sql
-```
-
-On startup, Compose waits for PostgreSQL to accept TCP connections, runs `prisma migrate deploy` in the one-shot `migrate` service, then starts the app after the migration exits successfully. A stopped `migrate` container with exit code 0 is expected. M0 records an empty baseline in the migration history. Subsequent starts apply only pending migrations.
+On startup, Compose waits for PostgreSQL to accept TCP connections. The `provision` service creates the application login if missing and sets its password from `APP_DB_PASSWORD`. The `migrate` service then runs `prisma migrate deploy`. Both services must exit successfully before the app starts. If setup is interrupted, rerun the startup command with the same volume. M0 records an empty baseline in the migration history. Subsequent starts apply only pending migrations.
 
 For an upgrade, back up PostgreSQL and stop the old stack before updating the source and running the startup command again. If startup fails, inspect the services and migration history before retrying.
 
 ```sh
 docker compose ps -a
-docker compose logs db migrate app
+docker compose logs db provision migrate app
 docker compose run --rm --no-deps migrate npm run db:status
 ```
 
@@ -71,7 +66,7 @@ Enable the versioned Git hook in a fresh contributor clone.
 git config --local core.hooksPath .githooks
 ```
 
-The pre-commit hook checks staged whitespace and lints a temporary copy of the staged workspace. It needs no database, container or generated client. CI runs typechecking, unit tests and the build separately. A second CI job starts the documented Compose topology on a Linux ARM64 runner. It checks the HTML and bundled script, both API endpoints and the applied migration, then repeats the checks after recreating all services with the same volume. Run `sh scripts/smoke-compose.sh` against a running local stack to repeat the checks (requires curl and jq).
+The pre-commit hook checks staged whitespace and lints a temporary copy of the staged workspace. It needs no database, container or generated client. CI runs typechecking, unit tests and the build separately. A second CI job starts the documented Compose topology on a Linux ARM64 runner. It checks the HTML and bundled script, both API endpoints and the applied migration, then repeats those checks after recreating all services with the same volume. Run `sh scripts/smoke-compose.sh` against a running local stack to repeat those checks (requires curl and jq). CI also pauses its disposable database to verify that readiness returns HTTP 503 within five seconds and recovers to HTTP 200 after PostgreSQL resumes.
 
 ## Mail delivery in M1
 
