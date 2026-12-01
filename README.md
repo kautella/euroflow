@@ -1,24 +1,53 @@
 # Euroflow
 
-Euroflow is a self-hosted household budgeting project. The M0 foundation serves a system status page backed by a Fastify API and PostgreSQL. The application and its fonts are served from the same origin.
+Euroflow is a self-hosted budgeting project for one household. Each person uses an individual account and an emailed sign-in code. The current milestone includes setup, an operational status page, member management, and sessions.
 
 ## Run locally
 
-On an Apple Silicon Mac, start a Docker engine with Compose v2.20 or newer. The images run natively on ARM64. From a fresh clone, run these commands to create the local database credentials and start the stack.
+On an Apple Silicon Mac, start a Docker engine with Compose v2.20 or newer. From a fresh checkout, generate the deployment configuration and start the ARM64 stack.
 
 ```sh
-git clone https://github.com/kautella/euroflow.git
-cd euroflow
 sh scripts/init-env.sh
 docker compose up --build --wait
 ```
 
-Open [Euroflow](http://127.0.0.1:3000). **Ready** means the API completed a query against PostgreSQL. **Check again** repeats the query. The host port binds to loopback. To use a different port, add `EUROFLOW_PORT=3100` to `.env` and open that port.
+Open [Euroflow](http://127.0.0.1:3000). Configure SMTP before completing setup. Use the household name, an administrator email address and `EUROFLOW_BOOTSTRAP_TOKEN` from the generated `.env`. Finish setup with the code delivered to that inbox. The first successful setup closes the bootstrap endpoints. Remove the bootstrap token from `.env` and recreate the app service once setup is complete.
 
-| Endpoint | Result |
+The host port binds to loopback. Change `EUROFLOW_PORT` to use another port. To reach the server from the household LAN, configure an HTTPS reverse proxy that forwards to the loopback binding and set `EUROFLOW_ORIGIN` to the exact HTTPS browser origin. The browser must trust the proxy certificate. Euroflow requires HTTPS for non-loopback origins and sets a Secure session cookie for HTTPS. HTTP loopback is supported for local setup and development.
+
+### Deliver email codes with SMTP
+
+Set these values in the server's `.env`, then recreate the app with `docker compose up -d --wait app`.
+
+| Variable | Value |
 | --- | --- |
-| `GET /api/health` | HTTP 200 while the API is running |
-| `GET /api/ready` | HTTP 200 when PostgreSQL answers, HTTP 503 when unavailable |
+| `EUROFLOW_MAIL` | `smtp` |
+| `SMTP_HOST`, `SMTP_PORT` | The relay's hostname and port |
+| `SMTP_TLS` | `implicit` for TLS on connection or `starttls` for a mandatory upgrade |
+| `SMTP_USER`, `SMTP_PASSWORD` | The relay's SMTP credentials |
+| `SMTP_FROM` | The sender address authorized by the relay |
+
+Euroflow verifies the relay's TLS certificate and hostname. For a dedicated Gmail sender, enable 2-Step Verification and generate an app password on that account. Set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_TLS=implicit`, the full sender address for `SMTP_USER` and `SMTP_FROM`, and the app password without spaces for `SMTP_PASSWORD`. Gmail also supports port `587` with `SMTP_TLS=starttls`. If app passwords are unavailable for the account, use an SMTP relay that supports credentials. [Google app passwords](https://support.google.com/accounts/answer/185833) · [Gmail SMTP settings](https://support.google.com/mail/answer/7104828)
+
+Codes expire after 10 minutes and allow up to five guesses. Requests and verification attempts are also limited by email address and source IP. A reverse proxy counts as one source IP. Members sign in using the address entered by their administrator, including the case before `@`. If delivery fails, check `docker compose logs app` for a mail failure and verify the relay settings, credentials and network access. Once delivery works, start over to request a new code. Server logs omit codes and credentials.
+
+### Develop with a local inbox
+
+Use the explicit development override and synthetic `.test` recipients.
+
+```sh
+docker compose -f compose.yaml -f compose.development.yaml --profile development up --build --wait
+```
+
+Read the captured code in [Mailpit](http://127.0.0.1:8025). The inbox binds to loopback and capture is restricted to development mode. Use the same Compose files and profile to stop the stack. The base configuration has mail delivery off until SMTP is configured.
+
+### Roles, sessions and read-only access
+
+Administrators add members, change roles, and disable or restore accounts. The server checks the current account and role for protected operations. The household must retain an enabled administrator who has verified their email by signing in. An invited administrator counts after their first successful sign-in. Disabling an account cancels its pending sign-in code and revokes its active sessions. Restoring it requires a new sign-in.
+
+Sessions last seven days. Use **Sessions** to revoke another session for your account or sign out the current device. When the home server is unavailable, the open tab can display data already loaded in memory. All edits require a live connection. Reloading or opening a new tab needs the server to load household data.
+
+Euroflow records setup, account, session and stored-secret changes in an append-only audit table with actor, target, request ID and timestamp. The server-only secret store encrypts values with AES-256-GCM and binds each envelope to its secret name. Its encryption key and the email code verification key are derived independently from `EUROFLOW_KEY`. SMTP configuration stays in the server's deployment environment.
 
 ### Stop, restart and upgrade
 
@@ -27,27 +56,21 @@ docker compose down
 docker compose up --build --wait
 ```
 
-Compose preserves the named PostgreSQL volume across these commands. Keep the original `.env` with that volume. The setup script refuses to overwrite an existing `.env`. PostgreSQL initializes the administrative login when it creates the volume. Provisioning and migrations use that login. The API receives only the unprivileged `euroflow_app` login. Removing the volume deletes the database.
+Compose preserves the PostgreSQL volume across these commands. Keep the existing `.env` with that volume. Back up the deployment key separately from the database. The setup script refuses to overwrite an existing `.env`. When upgrading M0, keep both database passwords and add independent values from `openssl rand -hex 32` for `EUROFLOW_KEY` and `EUROFLOW_BOOTSTRAP_TOKEN`. Configure mail and use the normal startup command.
 
-If upgrading a volume created with only `POSTGRES_PASSWORD`, keep its existing value. Add an `APP_DB_PASSWORD` entry to `.env` using a fresh value from `openssl rand -hex 24`, then use the normal startup command.
+Compose provisions the runtime database login, then applies pending migrations as the database administrator. The application receives only the runtime login. Use `docker compose ps -a`, `docker compose logs db provision migrate app`, and `docker compose run --rm --no-deps migrate npm run db:status` to diagnose startup issues. Back up PostgreSQL and stop the old stack before upgrading. Removing the volume deletes the database.
 
-On startup, Compose waits for PostgreSQL to accept TCP connections. The `provision` service creates the application login if missing and sets its password from `APP_DB_PASSWORD`. The `migrate` service then runs `prisma migrate deploy`. Both services must exit successfully before the app starts. If setup is interrupted, rerun the startup command with the same volume. M0 records an empty baseline in the migration history. Subsequent starts apply only pending migrations.
-
-For an upgrade, back up PostgreSQL and stop the old stack before updating the source and running the startup command again. If startup fails, inspect the services and migration history before retrying.
-
-```sh
-docker compose ps -a
-docker compose logs db provision migrate app
-docker compose run --rm --no-deps migrate npm run db:status
-```
-
-Create future migrations against a disposable development database with `prisma migrate dev`, review the generated SQL, and commit it alongside its schema change. Deployment uses the committed migration history.
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/health` | HTTP 200 while the API is running |
+| `GET /api/ready` | HTTP 200 when PostgreSQL answers or HTTP 503 when unavailable |
+| `GET /api/openapi.json` | Setup, sign-in, member and session API contract |
 
 ## Contribute
 
-If the maintainer's local Project Brain is available, start at `.brain/README.md` in the canonical checkout. It is private, ignored by Git and excluded from Docker builds. A public clone has everything required to run and validate M0.
+If the maintainer's local Project Brain is available, start at `.brain/README.md` in the canonical checkout. It is private, ignored by Git and excluded from Docker builds.
 
-Use Node.js 24 and its bundled npm. Two npm workspaces share one lockfile and the TypeScript and ESLint tooling. `apps/web` owns the React/Vite client. `apps/api` owns Fastify, the Prisma schema and migrations. Fastify serves the built Vite assets, keeping Compose to one application image and one published port.
+Use Node.js 24 and its bundled npm. The API owns Fastify and Prisma. The web workspace owns React and Vite. Fastify serves the built Vite assets and the local fonts.
 
 ```sh
 npm ci
@@ -58,21 +81,13 @@ npm test
 npm run build
 ```
 
-Client generation is explicit and works without a database. With the Compose stack running on its default port, `npm run dev:web` starts Vite with hot reload and proxies `/api` to Fastify on port 3000. Rebuild and restart Compose after API changes.
+Run `npm run test:integration` with a disposable PostgreSQL database named `euroflow_access_test`. Run `scripts/create-app-role.sql` as its administrator with `APP_DB_PASSWORD` set and run `npm run db:deploy` against it. Set `TEST_DB_ADMIN` and `TEST_DB_RUNTIME` to the respective connection URLs.
 
-Enable the versioned Git hook in a fresh contributor clone.
+For Vite hot reload, set `EUROFLOW_ORIGIN=http://127.0.0.1:5173` on the Compose app and keep its upstream port at 3000. Start Vite with `npm run dev:web -- --host 127.0.0.1 --strictPort`. Rebuild and restart Compose after API changes. Enable the versioned whitespace and lint checks with `git config --local core.hooksPath .githooks` in a fresh contributor clone.
 
-```sh
-git config --local core.hooksPath .githooks
-```
+CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning and migration history across restart. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
 
-The pre-commit hook checks staged whitespace and lints a temporary copy of the staged workspace. It needs no database, container or generated client. CI runs typechecking, unit tests and the build separately. A second CI job starts the documented Compose topology on a Linux ARM64 runner. It checks the HTML and bundled script, both API endpoints and the applied migration, then repeats those checks after recreating all services with the same volume. Run `sh scripts/smoke-compose.sh` against a running local stack to repeat those checks (requires curl and jq). CI also pauses its disposable database to verify that readiness returns HTTP 503 within five seconds and recovers to HTTP 200 after PostgreSQL resumes.
-
-## Mail delivery in M1
-
-The planned email-code transport is an operator-configured SMTP relay. M1 will require the SMTP host, port, sender and relay credentials, supplied to the server through deployment configuration, with TLS and certificate verification. Missing configuration or delivery failure should leave sign-in unavailable and give the operator a diagnostic without including codes or credentials. Restore relay access and request a new code after a delivery failure.
-
-For development, M1 will offer Mailpit behind an explicitly enabled development profile with local inbox access. Its capture transport must require development mode and explicit selection. M0 includes the transport decision only.
+After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser test signs in through Mailpit, verifies the roster during disconnection and recovery, then signs out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
 
 ## License
 

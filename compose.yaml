@@ -41,6 +41,16 @@ services:
     pull_policy: never
     environment:
       DATABASE_URL: "postgresql://euroflow_app:${APP_DB_PASSWORD:?Set a hex APP_DB_PASSWORD in .env}@db:5432/euroflow"
+      EUROFLOW_KEY: ${EUROFLOW_KEY:?Set EUROFLOW_KEY to 32 random bytes in hex}
+      EUROFLOW_ORIGIN: "${EUROFLOW_ORIGIN:-http://127.0.0.1:${EUROFLOW_PORT:-3000}}"
+      EUROFLOW_BOOTSTRAP_TOKEN: ${EUROFLOW_BOOTSTRAP_TOKEN:-}
+      EUROFLOW_MAIL: ${EUROFLOW_MAIL:-off}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_TLS: ${SMTP_TLS:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
