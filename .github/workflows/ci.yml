@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure disposable database
-        run: printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .env
+        run: sh scripts/init-env.sh
       - name: Start from an empty volume
         run: docker compose up --build --wait --wait-timeout 120
       - name: Check web, API and migration history

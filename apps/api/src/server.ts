@@ -9,7 +9,8 @@ if (!connectionString) throw new Error('DATABASE_URL is required');
 
 const adapter = new PrismaPg({
   connectionString,
-  connectionTimeoutMillis: 3000,
+  connectionTimeoutMillis: 1500,
+  query_timeout: 3000,
   statement_timeout: 3000,
 });
 const prisma = new PrismaClient({ adapter });
