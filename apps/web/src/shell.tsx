@@ -41,7 +41,7 @@ export function Shell() {
       // The server rejected this session: drop the signed-in view and its private
       // cache now, even if the follow-up status check cannot reach the server.
       queryClient.removeQueries({ predicate: query =>
-        ['members', 'sessions', 'accounts', 'account', 'payees', 'budget'].includes(String(query.queryKey[0])) });
+        ['members', 'sessions', 'accounts', 'account', 'payees', 'budget', 'banks', 'bank-institutions', 'bank-imports', 'recurring'].includes(String(query.queryKey[0])) });
       queryClient.setQueryData<AccessState>(['access'], previous => previous && {
         ...previous, phase: 'login', identity: null, setupAvailable: false,
       });
@@ -74,7 +74,7 @@ export function Shell() {
 
   useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
-      ['members', 'sessions', 'accounts', 'account', 'payees', 'budget'].includes(String(query.queryKey[0]))
+      ['members', 'sessions', 'accounts', 'account', 'payees', 'budget', 'banks', 'bank-institutions', 'bank-imports', 'recurring'].includes(String(query.queryKey[0]))
       && query.queryKey[1] !== sessionId });
     setSignOutError('');
   }, [queryClient, sessionId]);

@@ -204,6 +204,7 @@ model RecurringTemplate {
   frequency     String   @db.VarChar(16)
   interval      Int      @default(1)
   nextDate      DateTime @db.Date
+  anchorDate    DateTime @default(now()) @db.Date
   active        Boolean  @default(true)
   createdBy     String   @db.Uuid
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
@@ -232,6 +233,7 @@ model BankConnection {
   institution    String   @db.VarChar(120)
   countryCode    String   @default("PT") @db.VarChar(2)
   consentUntil   DateTime @db.Timestamptz(3)
+  nextSyncAt     DateTime @default(now()) @db.Timestamptz(3)
   status         String   @default("ACTIVE") @db.VarChar(20)
   lastSyncAt     DateTime? @db.Timestamptz(3)
   lastSyncStatus String?  @db.VarChar(20)
@@ -247,6 +249,10 @@ model BankAccountMap {
   connectionId      String @db.Uuid
   connection        BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   providerAccountUid String @db.VarChar(160)
+  identificationHash String @db.VarChar(200)
+  syncCursor String? @db.VarChar(500)
+  syncFrom DateTime? @db.Date
+  syncTo DateTime? @db.Date
   accountId         String? @db.Uuid
   account           Account? @relation(fields: [accountId], references: [id])
   displayName       String @db.VarChar(160)
@@ -264,6 +270,8 @@ model BankConsentState {
   country    String   @db.VarChar(2)
   expiresAt  DateTime @db.Timestamptz(3)
   consumedAt DateTime? @db.Timestamptz(3)
+  continuationToken String? @db.VarChar(64)
+  providerCode String? @db.VarChar(512)
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
   @@index([expiresAt])
 }
@@ -273,6 +281,7 @@ model BankImport {
   connectionId    String @db.Uuid
   connection      BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   providerAccountUid String @db.VarChar(160)
+  identificationHash String @db.VarChar(200)
   providerTransactionId String @db.VarChar(200)
   transactionId   String? @unique @db.Uuid
   transaction     Transaction? @relation(fields: [transactionId], references: [id])
@@ -281,13 +290,14 @@ model BankImport {
   sourceDate      DateTime? @db.Date
   sourceDateRaw   String @db.VarChar(80)
   amountCents     Int?
+  signedAmountCents Int?
   sourceAmount    String @db.VarChar(80)
   currency        String? @db.VarChar(3)
   sourceCurrency  String @db.VarChar(16)
   description     String @db.VarChar(500)
   firstSeenAt     DateTime @default(now()) @db.Timestamptz(3)
   reviewedAt      DateTime? @db.Timestamptz(3)
-  @@unique([providerAccountUid, providerTransactionId])
+  @@unique([identificationHash, providerTransactionId])
   @@index([status, firstSeenAt])
 }
 
