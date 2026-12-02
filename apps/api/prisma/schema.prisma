@@ -50,6 +50,10 @@ model Household {
   categories      BudgetCategory[]
   recurringTemplates RecurringTemplate[]
   bankConnections BankConnection[]
+  aiConfiguration AiConfiguration?
+  aiProposals AiCategoryProposal[]
+  categoryRules AiCategoryRule[]
+  aiEgressConfirmations AiEgressConfirmation[]
 }
 
 model Member {
@@ -62,6 +66,11 @@ model Member {
   householdId   Int            @default(1)
   household     Household      @relation(fields: [householdId], references: [id])
   sessions      LoginSession[]
+  aiConfigurationsUpdated AiConfiguration[] @relation("AiConfigurationUpdater")
+  aiProposalsCreated AiCategoryProposal[] @relation("AiProposalAuthor")
+  aiProposalsReviewed AiCategoryProposal[] @relation("AiProposalReviewer")
+  aiCategoryRulesCreated AiCategoryRule[] @relation("AiRuleAuthor")
+  aiEgressConfirmations AiEgressConfirmation[]
 }
 
 model LoginSession {
@@ -72,6 +81,7 @@ model LoginSession {
   expiresAt   DateTime  @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
   member      Member    @relation(fields: [memberId], references: [id])
+  aiEgressConfirmations AiEgressConfirmation[]
 
   @@index([memberId, revokedAt])
   @@index([expiresAt])
@@ -114,6 +124,79 @@ model HouseholdSecret {
   envelope String
 }
 
+model AiConfiguration {
+  householdId Int @id @default(1)
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  provider String @default("openai") @db.VarChar(32)
+  model String @db.VarChar(120)
+  updatedBy String @db.Uuid
+  updater Member @relation("AiConfigurationUpdater", fields: [updatedBy], references: [id])
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model AiCategoryProposal {
+  id String @id @default(uuid()) @db.Uuid
+  householdId Int @default(1)
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  transactionId String @db.Uuid
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  transactionVersion Int
+  categoryId String @db.Uuid
+  category BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  reason String @db.VarChar(500)
+  confidence Int
+  provider String @db.VarChar(32)
+  model String @db.VarChar(120)
+  proposedBy String @db.Uuid
+  proposer Member @relation("AiProposalAuthor", fields: [proposedBy], references: [id])
+  status String @default("PENDING") @db.VarChar(16)
+  reviewedBy String? @db.Uuid
+  reviewer Member? @relation("AiProposalReviewer", fields: [reviewedBy], references: [id])
+  reviewedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([householdId, status, createdAt])
+}
+
+model AiCategoryRule {
+  id String @id @default(uuid()) @db.Uuid
+  householdId Int @default(1)
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  payeeId String? @db.Uuid
+  payee Payee? @relation(fields: [payeeId], references: [id], onDelete: Cascade)
+  matchMemo String? @db.VarChar(500)
+  categoryId String @db.Uuid
+  category BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy String @db.Uuid
+  creator Member @relation("AiRuleAuthor", fields: [createdBy], references: [id])
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  @@unique([householdId, payeeId])
+  @@unique([householdId, matchMemo])
+  @@index([categoryId])
+}
+
+model AiEgressConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  householdId Int @default(1)
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  memberId String @db.Uuid
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  sessionId String @db.Uuid
+  session LoginSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  operation String @db.VarChar(16)
+  provider String @db.VarChar(32)
+  model String @db.VarChar(120)
+  fingerprint String @db.VarChar(64)
+  input Json
+  transactionIds String[] @db.Uuid
+  categoryIds String[] @db.Uuid
+  status String @default("READY") @db.VarChar(16)
+  result Json?
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([memberId, sessionId, status, expiresAt])
+}
+
 model Account {
   id                  String           @id @default(uuid()) @db.Uuid
   householdId         Int              @default(1)
@@ -146,6 +229,7 @@ model Payee {
   transactions Transaction[]
   splitLines   TransactionSplit[]
   recurringTemplates RecurringTemplate[]
+  aiCategoryRules AiCategoryRule[]
 
   @@unique([householdId, name])
   @@index([householdId])
@@ -177,6 +261,7 @@ model Transaction {
   createdAt        DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
   splits           TransactionSplit[]
+  aiCategoryProposals AiCategoryProposal[]
   bankImport      BankImport?
   recurringOccurrence RecurringOccurrence?
 
@@ -352,6 +437,8 @@ model BudgetCategory {
   transactions Transaction[]
   recurringTemplates RecurringTemplate[]
   splits      TransactionSplit[]
+  aiCategoryProposals AiCategoryProposal[]
+  aiCategoryRules AiCategoryRule[]
 
   @@unique([groupId, name])
   @@index([householdId, groupId, position])

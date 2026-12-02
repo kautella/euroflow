@@ -8,6 +8,7 @@ import { transferRoutes } from './transfers.js';
 import { budgetRoutes } from '../budget/http.js';
 import { recurringRoutes } from '../recurring/http.js';
 import { bankRoutes } from '../banks/http.js';
+import { aiRoutes } from '../ai/http.js';
 
 export function ledgerRoutes(app: FastifyInstance, settings: LedgerSettings) {
   accountRoutes(app, settings);
@@ -18,4 +19,5 @@ export function ledgerRoutes(app: FastifyInstance, settings: LedgerSettings) {
   budgetRoutes(app, settings);
   recurringRoutes(app, settings);
   bankRoutes(app, settings);
+  aiRoutes(app, settings);
 }

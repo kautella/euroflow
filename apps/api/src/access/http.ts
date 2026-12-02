@@ -3,6 +3,7 @@ import type { FastifyReply } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { MailCode } from './mail.js';
 import type { SecretStore } from './secrets.js';
+import type { AiClient } from '../ai/provider.js';
 
 export type AccessSettings = {
   db: PrismaClient;
@@ -12,6 +13,7 @@ export type AccessSettings = {
   mail?: MailCode;
   mailFailure: (requestId: string) => void;
   secrets?: SecretStore;
+  ai?: AiClient;
 };
 
 export const strict = { additionalProperties: false };

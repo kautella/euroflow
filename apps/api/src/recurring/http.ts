@@ -58,9 +58,16 @@ export function recurringRoutes(app: FastifyInstance, settings: LedgerSettings) 
     if (!claimed.count) throw new Problem(409, 'occurrence_already_confirmed');
     const account = await lockAccount(tx, auth.householdId, occurrence.template.accountId); const date = occurrence.dueDate;
     await requireOpenEntryDate(tx, account.id, date, false);
-    const entry = await tx.transaction.create({ data: { householdId: auth.householdId, accountId: account.id, date, amountCents: occurrence.template.amountCents, currency: account.currency, payeeId: occurrence.template.payeeId, categoryId: occurrence.template.categoryId, memo: occurrence.template.memo, cleared: false, createdBy: auth.memberId }, include: entryInclude });
+    const rule = !occurrence.template.categoryId && occurrence.template.payeeId
+      ? await tx.aiCategoryRule.findFirst({ where: { householdId: auth.householdId, payeeId: occurrence.template.payeeId } })
+        ?? (occurrence.template.memo ? await tx.aiCategoryRule.findFirst({ where: { householdId: auth.householdId, matchMemo: occurrence.template.memo } }) : null)
+      : !occurrence.template.categoryId && occurrence.template.memo
+        ? await tx.aiCategoryRule.findFirst({ where: { householdId: auth.householdId, matchMemo: occurrence.template.memo } })
+        : null;
+    const entry = await tx.transaction.create({ data: { householdId: auth.householdId, accountId: account.id, date, amountCents: occurrence.template.amountCents, currency: account.currency, payeeId: occurrence.template.payeeId, categoryId: occurrence.template.categoryId ?? rule?.categoryId ?? null, memo: occurrence.template.memo, cleared: false, createdBy: auth.memberId }, include: entryInclude });
     await tx.recurringOccurrence.update({ where: { id: occurrence.id }, data: { status: 'CONFIRMED', transactionId: entry.id } });
-    await audit(tx, request.id, auth.memberId, 'transaction.created', entry.id);
+    await audit(tx, request.id, auth.memberId, 'transaction.created', entry.id,
+      rule ? { categoryRuleId: rule.id, categoryId: rule.categoryId, appliesTo: 'future_transaction' } : undefined);
     return { status: 201, body: { occurrenceId: occurrence.id, transaction: entryView(entry) } };
   }));
   app.delete<{ Params: Static<typeof templateParams> }>('/recurring/:id', { schema: { params: templateParams } }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {

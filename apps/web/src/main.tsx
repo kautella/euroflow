@@ -13,6 +13,7 @@ import { BanksPage, RecurringPage } from './m4';
 import { Household } from './household';
 import { Payees } from './payees';
 import { Sessions } from './sessions';
+import { AiPage } from './ai';
 import { Shell, Status } from './shell';
 import './style.css';
 
@@ -27,6 +28,7 @@ const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/payees', component: Payees }),
   createRoute({ getParentRoute: () => root, path: '/household', component: Household }),
   createRoute({ getParentRoute: () => root, path: '/sessions', component: Sessions }),
+  createRoute({ getParentRoute: () => root, path: '/insights', component: AiPage }),
 ]);
 const router = createRouter({ routeTree, history: createHashHistory() });
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

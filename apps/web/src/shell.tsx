@@ -158,6 +158,7 @@ export function Shell() {
           <Link to="/budget">Budget</Link>
           <Link to="/banks">Banks</Link>
           <Link to="/recurring">Recurring</Link>
+          <Link to="/insights">AI insights</Link>
           <Link to="/accounts">Accounts</Link>
           <Link to="/payees">Payees</Link>
           <Link to="/household">Household</Link>
