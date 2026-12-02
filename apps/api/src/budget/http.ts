@@ -48,36 +48,85 @@ async function buildBudget(db: PrismaClient | Prisma.TransactionClient, househol
   if (month < startMonth) throw new Problem(400, 'before_budget_start', { startMonth });
   const end = monthAfter(month);
   const start = monthDate(startMonth);
-  const [accounts, groups, before, entries, assignments] = await Promise.all([
+  const selectedStart = monthDate(month);
+  const [accounts, groups, before, historical, entries, assignments, settlementTotals, openingTransfers] = await Promise.all([
     db.account.findMany({ where: { householdId, currency: 'EUR' }, select: { id: true, name: true, openingBalanceCents: true, createdAt: true } }),
     db.budgetCategoryGroup.findMany({
       where: { householdId }, orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
       include: { categories: { orderBy: [{ position: 'asc' }, { createdAt: 'asc' }] } },
     }),
-    db.transaction.findMany({
-      where: { householdId, transferId: null, date: { lt: start }, account: { currency: 'EUR' } },
-      select: { amountCents: true },
+    db.transaction.aggregate({
+      where: { householdId, date: { lt: start }, account: { currency: 'EUR' } },
+      _sum: { amountCents: true },
     }),
+    db.$queryRaw<{ month: Date; categoryId: string | null; kind: string; amountCents: bigint }[]>`
+      WITH lines AS (
+        SELECT date_trunc('month', t."date")::date AS "month",
+          CASE WHEN split."id" IS NOT NULL THEN split."categoryId" ELSE t."categoryId" END AS "categoryId",
+          CASE WHEN split."id" IS NOT NULL THEN split."amountCents" ELSE t."amountCents" END AS "amountCents"
+        FROM "Transaction" AS t
+        JOIN "Account" AS account ON account."id" = t."accountId"
+        LEFT JOIN "TransactionSplit" AS split ON split."transactionId" = t."id"
+        WHERE t."householdId" = ${householdId}
+          AND account."currency" = 'EUR'
+          AND t."transferId" IS NULL
+          AND t."date" >= ${start}
+          AND t."date" < ${end}
+      ), classified AS (
+        SELECT "month", "categoryId",
+          CASE WHEN "categoryId" IS NOT NULL THEN 'category'
+            WHEN "amountCents" > 0 THEN 'income' ELSE 'uncategorized' END AS "kind",
+          "amountCents"
+        FROM lines
+      )
+      SELECT "month", "categoryId", "kind", SUM("amountCents") AS "amountCents"
+      FROM classified
+      GROUP BY "month", "categoryId", "kind"
+    `,
     db.transaction.findMany({
-      where: { householdId, transferId: null, date: { gte: start, lt: end }, account: { currency: 'EUR' } },
+      where: { householdId, transferId: null, date: { gte: selectedStart, lt: end }, account: { currency: 'EUR' } },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       include: { account: { select: { id: true, name: true } }, ...entryInclude },
     }),
     db.budgetAssignment.findMany({ where: { month: { gte: start, lt: end }, category: { householdId } } }),
+    db.$queryRaw<{ month: Date; amountCents: bigint }[]>`
+      SELECT date_trunc('month', later."date")::date AS "month", SUM(later."amountCents") AS "amountCents"
+      FROM "Transaction" AS later
+      JOIN "Transfer" AS transfer ON transfer."id" = later."transferId"
+      WHERE later."householdId" = ${householdId}
+        AND transfer."currency" = 'EUR'
+        AND later."date" >= ${start}
+        AND later."date" < ${end}
+        AND EXISTS (
+          SELECT 1 FROM "Transaction" AS earlier
+          WHERE earlier."transferId" = later."transferId" AND earlier."date" < ${start}
+        )
+      GROUP BY "month"
+    `,
+    db.transfer.findMany({
+      where: { householdId, currency: 'EUR', AND: [
+        { legs: { some: { date: { lt: start } } } },
+        { legs: { some: { date: { gte: selectedStart, lt: end } } } },
+      ] },
+      select: { memo: true, legs: {
+        where: { date: { gte: selectedStart, lt: end } },
+        select: { id: true, date: true, amountCents: true, version: true, lockedAt: true, account: { select: { name: true } } },
+      } },
+    }),
   ]);
   const categoryIds = groups.flatMap(group => group.categories.map(category => category.id));
   const openingBalanceCents = accounts.filter(account => account.createdAt < start)
     .reduce((sum, account) => sum + account.openingBalanceCents, 0)
-    + before.reduce((sum, entry) => sum + entry.amountCents, 0);
+    + Number(before._sum.amountCents ?? 0);
   const inputs = new Map<string, {
-    month: string; incomeCents: number; uncategorizedCents: number;
+    month: string; incomeCents: number; uncategorizedCents: number; settlementCents: number;
     assignedByCategory: Map<string, number>; activityByCategory: Map<string, number>;
   }>();
   const monthCursor = new Date(start);
   while (monthCursor < end) {
     const key = isoDay(monthCursor).slice(0, 7);
     inputs.set(key, {
-      month: key, incomeCents: 0, uncategorizedCents: 0,
+      month: key, incomeCents: 0, uncategorizedCents: 0, settlementCents: 0,
       assignedByCategory: new Map(), activityByCategory: new Map(),
     });
     monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1);
@@ -92,22 +141,19 @@ async function buildBudget(db: PrismaClient | Prisma.TransactionClient, househol
   for (const assignment of assignments) {
     inputs.get(isoDay(assignment.month).slice(0, 7))?.assignedByCategory.set(assignment.categoryId, assignment.amountCents);
   }
-  for (const entry of entries) {
-    const input = inputs.get(isoDay(entry.date).slice(0, 7));
+  for (const row of historical) {
+    const input = inputs.get(isoDay(row.month).slice(0, 7));
     if (!input) continue;
-    const lines = entry.splits.length
-      ? entry.splits.map(split => ({ amountCents: split.amountCents, categoryId: split.category?.id ?? null }))
-      : [{ amountCents: entry.amountCents, categoryId: entry.category?.id ?? null }];
-    for (const line of lines) {
-      if (line.categoryId) {
-        input.activityByCategory.set(line.categoryId,
-          (input.activityByCategory.get(line.categoryId) ?? 0) + line.amountCents);
-      } else if (line.amountCents > 0) {
-        input.incomeCents += line.amountCents;
-      } else {
-        input.uncategorizedCents += line.amountCents;
-      }
-    }
+    const amountCents = Number(row.amountCents);
+    if (row.kind === 'category' && row.categoryId) input.activityByCategory.set(row.categoryId,
+      (input.activityByCategory.get(row.categoryId) ?? 0) + amountCents);
+    else if (row.kind === 'income') input.incomeCents += amountCents;
+    else input.uncategorizedCents += amountCents;
+  }
+  for (const settlement of settlementTotals) {
+    const monthKey = isoDay(settlement.month).slice(0, 7);
+    const input = inputs.get(monthKey);
+    if (input) input.settlementCents += Number(settlement.amountCents);
   }
   const calculated = calculateBudget(startMonth, [...inputs.values()], categoryIds, openingBalanceCents);
   const result = calculated[calculated.length - 1];
@@ -131,13 +177,13 @@ async function buildBudget(db: PrismaClient | Prisma.TransactionClient, househol
   const activity: {
     entryId: string; version: number; date: string; payee: string | null; memo: string | null;
     account: string; locked: boolean; splitId: string | null; amountCents: number; description: string;
-    categoryId: string | null; categoryName: string | null;
+    categoryId: string | null; categoryName: string | null; openingSettlement: boolean;
   }[] = [];
   for (const entry of entries.filter(item => isoDay(item.date).slice(0, 7) === month)) {
     const common = {
       entryId: entry.id, version: entry.version, date: isoDay(entry.date),
       payee: entry.payee?.name ?? null, memo: entry.memo, account: entry.account.name,
-      locked: entry.lockedAt !== null,
+      locked: entry.lockedAt !== null, openingSettlement: false,
     };
     if (entry.splits.length) {
       for (const split of entry.splits) activity.push({ ...common, splitId: split.id, amountCents: split.amountCents,
@@ -147,6 +193,14 @@ async function buildBudget(db: PrismaClient | Prisma.TransactionClient, househol
         description: entry.payee?.name ?? entry.memo ?? 'Entry',
         categoryId: entry.category?.id ?? null, categoryName: entry.category?.name ?? null });
   }
+  for (const transfer of openingTransfers) {
+    for (const leg of transfer.legs) activity.push({
+      entryId: leg.id, version: leg.version, date: isoDay(leg.date), payee: null, memo: transfer.memo,
+      account: leg.account.name, locked: leg.lockedAt !== null, splitId: null, amountCents: leg.amountCents,
+      description: 'Opening transfer settlement', categoryId: null, categoryName: null, openingSettlement: true,
+    });
+  }
+  activity.sort((a, b) => b.date.localeCompare(a.date));
   return {
     month, startMonth, currentMonth: currentMonth(), canAssign: month <= currentMonth(),
     openingBalanceCents, toAssignCents: result.toAssignCents, assignedCents: result.assignedCents,

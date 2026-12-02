@@ -61,7 +61,7 @@ Euroflow records setup, account, session and stored-secret changes in an append-
 
 ### Monthly budget
 
-The shared EUR budget starts in the current UTC month when the household is first set up. For an existing household, the upgrade migration starts it in the month the migration runs. The first month begins with the opening balances of cash, checking and savings accounts plus non-transfer ledger activity before that month. An account added later contributes its opening balance to To assign in its creation month. Transfers between household accounts never change budget totals.
+The shared EUR budget starts in the current UTC month when the household is first set up. For an existing household, the upgrade migration starts it in the month the migration runs. The first month begins with the opening balances of cash, checking and savings accounts plus every EUR ledger posting before that month. An account added later contributes its opening balance to To assign in its creation month. Transfers wholly before or after budget start never change budget totals; a transfer with one posting on each side is shown as an opening settlement on its later posting date.
 
 The Budget page shows To assign, monthly assignments, ledger activity and category balances. Uncategorised positive entries increase To assign; uncategorised spending reduces it until an administrator assigns that entry or each split line to a category. Positive activity assigned to a category returns money there, as with a refund. Category balances above zero carry forward. A category left below zero is reset to zero in the next month and its shortfall is deducted once from To assign with the category named.
 

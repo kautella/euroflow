@@ -2,6 +2,7 @@ export type BudgetMonthInput = {
   month: string;
   incomeCents: number;
   uncategorizedCents: number;
+  settlementCents: number;
   assignedByCategory: Map<string, number>;
   activityByCategory: Map<string, number>;
 };
@@ -51,7 +52,8 @@ export function calculateBudget(startMonth: string, months: BudgetMonthInput[], 
       availableCents += available;
     }
 
-    toAssignCents += month.incomeCents + month.uncategorizedCents - assignedCents - overspendingCents;
+    toAssignCents += month.incomeCents + month.uncategorizedCents + month.settlementCents
+      - assignedCents - overspendingCents;
     result.push({
       month: month.month, toAssignCents, assignedCents, activityCents, availableCents,
       uncategorizedCents: month.uncategorizedCents, overspendingCents, overspendingByCategory, categories,

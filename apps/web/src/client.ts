@@ -62,7 +62,7 @@ export type BudgetGroup = {
 export type BudgetActivity = {
   entryId: string; version: number; date: string; payee: string | null; memo: string | null;
   account: string; locked: boolean; splitId: string | null; amountCents: number; description: string;
-  categoryId: string | null; categoryName: string | null;
+  categoryId: string | null; categoryName: string | null; openingSettlement: boolean;
 };
 export type Budget = {
   month: string; startMonth: string; currentMonth: string; canAssign: boolean;
@@ -276,6 +276,7 @@ const messages: Record<string, string> = {
   group_missing: 'This category group no longer exists.',
   category_exists: 'A category with this name already exists in the group.',
   category_missing: 'This category no longer exists.',
+  category_split_conflict: 'Choose categories on split lines instead of the parent transaction.',
   split_categories_required: 'Choose a category for each split line.',
   transfer_entry: 'This is one side of a transfer. Edit the transfer instead.',
   transfer_missing: 'This transfer no longer exists.',

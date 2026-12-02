@@ -81,6 +81,7 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
   }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
     const body = request.body;
     if (body.amountCents === 0) throw new Problem(400, 'invalid_money');
+    if (body.splits && body.categoryId) throw new Problem(400, 'category_split_conflict');
     const account = await lockAccount(tx, auth.householdId, body.accountId);
     const date = parseDay(body.date);
     const cleared = body.cleared ?? false;
@@ -130,6 +131,7 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
       throw new Problem(409, 'stale_record', { version: current.version });
     }
     const body = request.body;
+    if (body.splits && body.categoryId) throw new Problem(400, 'category_split_conflict');
     const amountCents = body.amountCents ?? current.amountCents;
     if (amountCents === 0) throw new Problem(400, 'invalid_money');
     if (body.amountCents !== undefined && current.splits.length > 0 && body.splits === undefined) {
@@ -157,7 +159,9 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
         ...(body.date !== undefined ? { date } : {}),
         ...(body.amountCents !== undefined ? { amountCents } : {}),
         ...(body.payeeId !== undefined ? { payeeId: body.payeeId } : {}),
-        ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
+        ...(rows ? { categoryId: null }
+          : body.splits === null ? { categoryId: body.categoryId ?? null }
+            : body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
         ...(body.memo !== undefined ? { memo } : {}),
         ...(body.cleared !== undefined ? { cleared: body.cleared } : {}),
         ...(rows === null ? { splits: { deleteMany: {} } } : {}),

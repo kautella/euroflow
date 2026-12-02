@@ -301,7 +301,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
       date,
       amountCents: signedAmount,
       payeeId: payeeId || null,
-      categoryId: editing?.category?.id ?? null,
+      categoryId: splitMode || (editing && editing.splits.length > 0) ? null : editing?.category?.id ?? null,
       memo: memo.trim() || null,
       cleared,
     };

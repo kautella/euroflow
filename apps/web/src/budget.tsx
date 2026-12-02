@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useConnection } from './connection';
 import { Button, Card, Field, GridTable, Heading, Input, Notice, Select, Spinner } from './components';
-import { describe, money, request } from './client';
+import { describe, money, request, RequestError } from './client';
 import type { Budget, BudgetActivity, BudgetCategory } from './client';
 
 function currentMonth() {
@@ -35,6 +35,7 @@ export function BudgetPage() {
   const [month, setMonth] = useState(currentMonth);
   const [values, setValues] = useState<Record<string, string>>({});
   const [dirtyValues, setDirtyValues] = useState<Set<string>>(() => new Set());
+  const [baseVersions, setBaseVersions] = useState<Record<string, number>>({});
   const [groupName, setGroupName] = useState('');
   const [categoryName, setCategoryName] = useState('');
   const [groupId, setGroupId] = useState('');
@@ -72,6 +73,7 @@ export function BudgetPage() {
       await query.refetch();
     } catch (error) {
       setMessage({ text: describe(error), tone: 'error' });
+      if (error instanceof RequestError && error.reason === 'stale_record') await query.refetch();
     } finally { setPending(false); }
   }
 
@@ -99,12 +101,35 @@ export function BudgetPage() {
       return;
     }
     void mutate(`/budget/assignments/${category.id}/${month}`, 'PATCH', {
-      version: category.assignmentVersion, amountCents,
-    }, 'Monthly assignment saved.', () => setDirtyValues(previous => {
+      version: baseVersions[key] ?? category.assignmentVersion, amountCents,
+    }, 'Monthly assignment saved.', () => {
+      setDirtyValues(previous => {
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      });
+      setBaseVersions(previous => {
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    });
+  }
+
+  function reloadAssignment(category: BudgetCategory) {
+    const key = `${month}:${category.id}`;
+    setValues(previous => ({ ...previous, [key]: centsInput(category.assignedCents) }));
+    setDirtyValues(previous => {
       const next = new Set(previous);
       next.delete(key);
       return next;
-    }));
+    });
+    setBaseVersions(previous => {
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    setMessage({ text: 'Assignment draft reloaded from the server.', tone: 'notice' });
   }
 
   async function categorize(line: BudgetActivity, categoryId: string) {
@@ -145,7 +170,7 @@ export function BudgetPage() {
         <Summary label="Activity" cents={data.activityCents} tone={data.activityCents < 0 ? 'negative' : 'positive'} />
         <Summary label="Available in categories" cents={data.availableCents} tone={data.availableCents < 0 ? 'negative' : 'positive'} />
       </section>
-      <p className="muted budget-note">The budget began in {data.startMonth}. The first month starts with the shared EUR ledger balance before that month; transfers between household accounts are excluded.</p>
+      <p className="muted budget-note">The budget began in {data.startMonth}. Its opening amount includes every EUR ledger posting before that month; a transfer completed across the cutoff is listed as an opening settlement.</p>
       {data.overspendingCents > 0 && <Notice tone="warning">
         {money(data.overspendingCents)} of last month’s overspending was deducted from To assign this month:{' '}
         {data.overspendingByCategory.map((item, index) => <Fragment key={item.categoryId}>
@@ -186,19 +211,30 @@ export function BudgetPage() {
             </tr>
             {group.categories.map(category => <tr key={category.id}>
               <th scope="row" className="budget-category-name">{category.name}</th>
+              {(() => {
+                const key = `${month}:${category.id}`;
+                const stale = dirtyValues.has(key) && baseVersions[key] !== undefined
+                  && category.assignmentVersion !== baseVersions[key];
+                return <>
               <td>{admin ? <Input aria-label={`Assigned to ${category.name}`} inputMode="decimal"
                 disabled={!connected || pending || !data.canAssign}
-                value={values[`${month}:${category.id}`] ?? centsInput(category.assignedCents)}
+                value={values[key] ?? centsInput(category.assignedCents)}
                 onChange={event => {
-                  const key = `${month}:${category.id}`;
+                  setBaseVersions(previous => previous[key] === undefined
+                    ? { ...previous, [key]: category.assignmentVersion } : previous);
                   setValues(previous => ({ ...previous, [key]: event.target.value }));
                   setDirtyValues(previous => new Set(previous).add(key));
                 }} />
                 : <div className="numeric">{money(category.assignedCents)}</div>}</td>
               <td className={`numeric ${category.activityCents < 0 ? 'negative' : 'positive'}`}>{money(category.activityCents)}</td>
               <td className={`numeric ${category.availableCents < 0 ? 'negative' : 'positive'}`}>{money(category.availableCents)}</td>
-              {admin && <td><Button disabled={!connected || pending || !data.canAssign}
-                onClick={() => saveAssignment(category)}>Save</Button></td>}
+              {admin && <td><Button disabled={!connected || pending || !data.canAssign || stale}
+                onClick={() => saveAssignment(category)}>Save</Button>
+                {stale && <><span className="muted">Changed elsewhere.</span>{' '}
+                  <Button appearance="quiet" disabled={!connected || pending}
+                    onClick={() => reloadAssignment(category)}>Reload latest</Button></>}</td>}
+                </>;
+              })()}
             </tr>)}
           </Fragment>)}
         </GridTable> : <p className="muted">Add a category group and categories to start assigning money.</p>}
@@ -213,14 +249,14 @@ export function BudgetPage() {
             <td>{line.description}{line.memo && line.description !== line.memo ? <small className="budget-activity-memo">{line.memo}</small> : null}</td>
             <td>{line.account}</td>
             <td className={`numeric ${line.amountCents < 0 ? 'negative' : 'positive'}`}>{money(line.amountCents)}</td>
-            <td>{admin ? <Select aria-label={`Category for ${line.description}`} disabled={!connected || pending}
+            <td>{line.openingSettlement ? 'Opening settlement' : admin ? <Select aria-label={`Category for ${line.description}`} disabled={!connected || pending}
               value={line.categoryId ?? ''} onChange={event => void categorize(line, event.target.value)}>
               <option value="">Uncategorized</option>
               {data.groups.map(group => <optgroup key={group.id} label={group.name}>
                 {group.categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
               </optgroup>)}
             </Select> : line.categoryName ?? 'Uncategorized'}</td>
-            <td>{line.locked ? 'Reconciled · category can be changed' : 'Open'}</td>
+            <td>{line.openingSettlement ? 'Transfer across budget start' : line.locked ? 'Reconciled · category can be changed' : 'Open'}</td>
           </tr>)}
         </GridTable> : <p className="muted">No linked ledger activity for this month.</p>}
       </Card>

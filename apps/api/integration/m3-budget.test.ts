@@ -211,6 +211,76 @@ test('budget derives shared household envelopes and safely recategorizes reconci
   const audits = await adminDb.auditEntry.findMany({ where: { event: { in: ['budget.assignment.updated', 'budget.transaction.categorized'] } } });
   assert.ok(audits.some(entry => (entry.details as { before?: number } | null)?.before === 0));
   assert.ok(audits.some(entry => entry.event === 'budget.transaction.categorized'));
+
+  const openingBaseline = (await get(`/budget/${pastMonth}`)).json();
+  const currentBaseline = (await get(`/budget/${currentMonth}`)).json();
+  const nextBaseline = (await get(`/budget/${nextMonth}`)).json();
+  const dayBeforeStart = new Date(startMonthDate.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const startDay = startMonthDate.toISOString().slice(0, 10);
+  const beforeOnly = await write('POST', '/transfers', {
+    fromAccountId: account.id, toAccountId: savings.id, date: dayBeforeStart,
+    fromDate: dayBeforeStart, toDate: dayBeforeStart, amountCents: 500,
+  });
+  assert.equal(beforeOnly.statusCode, 201, beforeOnly.body);
+  assert.equal((await get(`/budget/${pastMonth}`)).json().openingBalanceCents, openingBaseline.openingBalanceCents);
+  assert.equal((await get(`/budget/${currentMonth}`)).json().toAssignCents, currentBaseline.toAssignCents);
+
+  const debitBeforeCreditAtStart = await write('POST', '/transfers', {
+    fromAccountId: account.id, toAccountId: savings.id, date: startDay,
+    fromDate: dayBeforeStart, toDate: startDay, amountCents: 1_000,
+  });
+  const creditBeforeDebitInCurrent = await write('POST', '/transfers', {
+    fromAccountId: account.id, toAccountId: savings.id, date: startDay,
+    fromDate: `${currentMonth}-01`, toDate: dayBeforeStart, amountCents: 2_000,
+  });
+  assert.equal(debitBeforeCreditAtStart.statusCode, 201, debitBeforeCreditAtStart.body);
+  assert.equal(creditBeforeDebitInCurrent.statusCode, 201, creditBeforeDebitInCurrent.body);
+  const afterCutoffTransfers = await get(`/budget/${pastMonth}`);
+  assert.equal(afterCutoffTransfers.json().openingBalanceCents, openingBaseline.openingBalanceCents + 1_000);
+  assert.equal(afterCutoffTransfers.json().toAssignCents, openingBaseline.toAssignCents + 2_000);
+  assert.equal(afterCutoffTransfers.json().activityCents, openingBaseline.activityCents);
+  assert.equal(afterCutoffTransfers.json().availableCents, openingBaseline.availableCents);
+  assert.deepEqual(afterCutoffTransfers.json().activity.filter((line: { openingSettlement: boolean }) => line.openingSettlement)
+    .map((line: { amountCents: number }) => line.amountCents), [1_000]);
+  const afterCurrentSettlement = await get(`/budget/${currentMonth}`);
+  assert.equal(afterCurrentSettlement.json().toAssignCents, currentBaseline.toAssignCents);
+  assert.equal(afterCurrentSettlement.json().activityCents, currentBaseline.activityCents);
+  assert.equal(afterCurrentSettlement.json().availableCents, currentBaseline.availableCents);
+  assert.deepEqual(afterCurrentSettlement.json().activity.filter((line: { openingSettlement: boolean }) => line.openingSettlement)
+    .map((line: { amountCents: number }) => line.amountCents), [-2_000]);
+  assert.equal((await get(`/budget/${nextMonth}`)).json().toAssignCents, nextBaseline.toAssignCents);
+
+  const categorizedThenSplit = await write('POST', '/transactions', {
+    accountId: account.id, date: day, amountCents: -100, categoryId: food.id, memo: 'Split conversion',
+  });
+  assert.equal(categorizedThenSplit.statusCode, 201, categorizedThenSplit.body);
+  const conflictingCreate = await write('POST', '/transactions', {
+    accountId: account.id, date: day, amountCents: -200, categoryId: food.id,
+    splits: [{ amountCents: -200 }],
+  });
+  assert.equal(conflictingCreate.statusCode, 400);
+  assert.equal(conflictingCreate.json().error, 'category_split_conflict');
+  const conflictingEdit = await write('PATCH', `/transactions/${categorizedThenSplit.json().id}`, {
+    version: categorizedThenSplit.json().version, categoryId: food.id, splits: [{ amountCents: -100 }],
+  });
+  assert.equal(conflictingEdit.statusCode, 400);
+  assert.equal(conflictingEdit.json().error, 'category_split_conflict');
+  const convertedToSplit = await write('PATCH', `/transactions/${categorizedThenSplit.json().id}`, {
+    version: categorizedThenSplit.json().version, splits: [{ amountCents: -100 }],
+  });
+  assert.equal(convertedToSplit.statusCode, 200, convertedToSplit.body);
+  assert.equal(convertedToSplit.json().category, null);
+  assert.equal(convertedToSplit.json().splits[0].category, null);
+  const convertedToUnsplit = await write('PATCH', `/transactions/${categorizedThenSplit.json().id}`, {
+    version: convertedToSplit.json().version, splits: null,
+  });
+  assert.equal(convertedToUnsplit.statusCode, 200, convertedToUnsplit.body);
+  assert.equal(convertedToUnsplit.json().category, null);
+  const explicitlyCategorized = await write('PATCH', `/transactions/${categorizedThenSplit.json().id}`, {
+    version: convertedToUnsplit.json().version, categoryId: travel.id,
+  });
+  assert.equal(explicitlyCategorized.statusCode, 200, explicitlyCategorized.body);
+  assert.equal(explicitlyCategorized.json().category.id, travel.id);
 });
 
 function startOfPreviousMonth(value: Date) {
