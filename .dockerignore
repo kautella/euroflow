@@ -3,4 +3,6 @@
 **/.env*
 **/node_modules/
 **/dist/
+**/coverage
+**/test-results
 apps/api/src/generated/

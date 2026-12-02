@@ -32,7 +32,7 @@ Euroflow is a self-hosted budgeting project for one household. Each person uses 
 
 ## Run locally
 
-On an Apple Silicon Mac, start a Docker engine with Compose v2.20 or newer. From a fresh checkout, generate the deployment configuration and start the ARM64 stack.
+On an Apple Silicon Mac, start Docker Desktop with Compose v2.20 or newer. The Compose file selects `linux/arm64` by default. From a fresh checkout, generate the deployment configuration and start the stack.
 
 ```sh
 sh scripts/init-env.sh
@@ -115,9 +115,35 @@ docker compose down
 docker compose up --build --wait
 ```
 
-Compose preserves the PostgreSQL volume across these commands. Keep the existing `.env` with that volume. Back up the deployment key separately from the database. The setup script refuses to overwrite an existing `.env`. When upgrading M0, keep both database passwords and add independent values from `openssl rand -hex 32` for `EUROFLOW_KEY` and `EUROFLOW_BOOTSTRAP_TOKEN`. Configure mail and use the normal startup command.
+Compose preserves the PostgreSQL volume across these commands. Keep the existing `.env` with that volume. Never run `docker compose down --volumes` on a deployment you intend to keep. The setup script refuses to overwrite an existing `.env`. When upgrading a pre-M1 installation, retain both database passwords and add independent values from `openssl rand -hex 32` for `EUROFLOW_KEY` and `EUROFLOW_BOOTSTRAP_TOKEN`. Configure mail and use the normal startup command. The first release is M6; existing M0 through M5 databases upgrade through the same reviewed Prisma history on normal startup.
 
-Compose provisions the runtime database login, then applies pending migrations as the database administrator. The application receives only the runtime login. Use `docker compose ps -a`, `docker compose logs db provision migrate app`, and `docker compose run --rm --no-deps migrate npm run db:status` to diagnose startup issues. Back up PostgreSQL and stop the old stack before upgrading. Removing the volume deletes the database.
+Compose provisions the runtime database login, then applies pending migrations as the database administrator. The application receives only the runtime login. Use `docker compose ps -a`, `docker compose logs db provision migrate app`, and `docker compose run --rm --no-deps migrate npm run db:status` to diagnose startup issues. Before upgrading, make and verify a backup, then stop the old app. Keep the same volume and `.env`, update the checkout, and run `docker compose up --build --wait`; pending migrations complete before the app starts. Do not remove the volume to troubleshoot startup.
+
+### Backup and restore
+
+Backups contain a PostgreSQL archive and the 32-byte `EUROFLOW_KEY`; they do not contain SMTP credentials or the rest of `.env`. Create a new, access-restricted backup directory while the stack is running:
+
+```sh
+umask 077
+sh scripts/backup.sh "$HOME/euroflow-backups/$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+The command refuses to overwrite a directory. Keep the complete backup directory and deployment `.env` in separate encrypted, access-restricted storage. The database archive contains household financial data. The key permits decryption of bank and AI credentials stored in that database. Anyone with both can access those credentials; protect both, include them in your recovery plan, and never put them in source control or an ordinary shared folder. The manifest includes an archive checksum.
+
+To rehearse recovery, use a second checkout of the same Euroflow release and a freshly generated `.env`; keep the existing checkout and deployment untouched. In the second checkout, generate `.env`, then set its `EUROFLOW_KEY` to the value in the backup's `euroflow.key` using a protected editor or secret manager. Keep the target's newly generated database passwords. Set a free host port for the rehearsal app. Run the following from the second checkout:
+
+```sh
+export COMPOSE_PROJECT_NAME=euroflow-restore-check
+export EUROFLOW_PORT=3301
+docker compose up -d db
+sh scripts/restore.sh "$HOME/euroflow-backups/<backup-directory>"
+docker compose up -d --build --wait
+docker compose run --rm --no-deps migrate npm run db:status
+```
+
+Restore verifies the archive checksum and matching credential key, provisions the runtime database role, reapplies its least-privilege table grants, and refuses to run while the app is running or when the target database contains tables. It never drops or cleans tables. If a rehearsal target is not empty, stop and choose a different project name; do not remove volumes or overwrite an existing household to make the check pass. Confirm the recovered household, ledger totals and bank/AI credential status through the app without displaying credential values. Retain the original deployment until the recovery has been checked.
+
+The Compose release targets Apple Silicon (`linux/arm64`). Startup, database readiness, and migration execution are health-gated. CI covers clean installation, database interruption/recovery, and migration continuity. Live Enable Banking validation is a separate operator check requiring an approved sandbox application and remains unperformed by the synthetic checks.
 
 | Endpoint | Result |
 | --- | --- |
@@ -167,6 +193,8 @@ If the maintainer's local Project Brain is available, start at `.brain/README.md
 
 Use Node.js 24 and its bundled npm. The API owns Fastify and Prisma. The web workspace owns React and Vite. Fastify serves the built Vite assets and the local fonts.
 
+The lockfile temporarily overrides Prisma 7.10.1's exact `effect` dependency to the upstream patched 3.22.1 release for [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw). Remove the override after Prisma updates its pin, then confirm `npm audit --omit=dev` remains clean.
+
 ```sh
 npm ci
 npm run db:generate
@@ -180,7 +208,7 @@ Run `npm run test:integration` with a disposable PostgreSQL database named `euro
 
 For Vite hot reload, set `EUROFLOW_ORIGIN=http://127.0.0.1:5173` on the Compose app and keep its upstream port at 3000. Start Vite with `npm run dev:web -- --host 127.0.0.1 --strictPort`. Rebuild and restart Compose after API changes. Enable the versioned whitespace and lint checks with `git config --local core.hooksPath .githooks` in a fresh contributor clone.
 
-CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning and migration history across restart. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
+CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning, migration history across restart, browser flows, and archive recovery into a new isolated Compose fixture with synthetic ledger and encrypted credential data. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
 
 After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser tests sign in through Mailpit, verify the roster during disconnection and recovery, then create account register entries and a reconciliation before signing out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
 

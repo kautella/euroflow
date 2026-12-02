@@ -15,11 +15,22 @@ function jwt(appId: string, privateKey: string) {
   const body = enc({ iss: 'enablebanking.com', aud: 'api.enablebanking.com', iat: now, exp: now + 3600 });
   const data = `${head}.${body}`; return `${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
 }
-export function enableBanking(appId: string, privateKey: string, fetcher: typeof fetch = fetch): BankProvider {
+export function enableBanking(appId: string, privateKey: string, fetcher: typeof fetch = fetch, timeoutMs = 15_000): BankProvider {
   async function request<T>(path: string, init?: RequestInit) {
-    const response = await fetcher(`https://api.enablebanking.com${path}`, { ...init, headers: { Authorization: `Bearer ${jwt(appId, privateKey)}`, Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers } });
-    if (!response.ok) throw new Error(`provider_${response.status}`);
-    return await response.json() as T;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetcher(`https://api.enablebanking.com${path}`, {
+        ...init,
+        signal: controller.signal,
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${jwt(appId, privateKey)}`, Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
+      });
+      if (!response.ok) throw new Error(`provider_${response.status}`);
+      return await response.json() as T;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
   return {
     async institutions() {

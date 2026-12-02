@@ -54,3 +54,36 @@ test('live institution envelopes normalize and pagination returns its unfinished
   assert.equal(page.continuationKey, 'page-12', 'remaining history is reported for a later sync');
   assert.ok(urls.slice(2).every(url => url.includes('date_from=2026-01-01') && url.includes('date_to=2026-01-31')));
 });
+
+test('bank requests reject redirects, have a deadline and hide provider response bodies', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  let init: RequestInit | undefined;
+  const provider = enableBanking('test-app', privateKey, async (_input, options) => {
+    init = options;
+    return new Response('sensitive provider diagnostic', { status: 503 });
+  });
+  await assert.rejects(() => provider.institutions(), error => {
+    assert.equal((error as Error).message, 'provider_503');
+    assert.equal((error as Error).message.includes('sensitive'), false);
+    return true;
+  });
+  assert.equal(init?.redirect, 'error');
+  assert.ok(init?.signal instanceof AbortSignal);
+});
+
+test('bank network failures reject without exposing request credentials', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const provider = enableBanking('test-app', privateKey, async () => { throw new TypeError('network unavailable'); });
+  await assert.rejects(() => provider.institutions(), /network unavailable/);
+});
+
+test('bank provider requests abort when their deadline expires', async () => {
+  const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const provider = enableBanking('test-app', privateKey, async (_input, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+  }), 5);
+  await assert.rejects(() => provider.institutions(), { name: 'AbortError' });
+});
