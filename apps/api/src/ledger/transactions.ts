@@ -91,6 +91,11 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
       where: { id: body.categoryId, householdId: auth.householdId }, select: { id: true },
     })) throw new Problem(404, 'category_missing');
     const rows = await splitRows(tx, auth.householdId, body.splits, body.amountCents);
+    const memo = cleanMemo(body.memo) ?? null;
+    const rule = !body.categoryId && !rows
+      ? (body.payeeId ? await tx.aiCategoryRule.findFirst({ where: { householdId: auth.householdId, payeeId: body.payeeId } }) : null)
+        ?? (memo ? await tx.aiCategoryRule.findFirst({ where: { householdId: auth.householdId, matchMemo: memo } }) : null)
+      : null;
     const entry = await tx.transaction.create({
       data: {
         householdId: auth.householdId,
@@ -99,15 +104,16 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
         amountCents: body.amountCents,
         currency: account.currency,
         payeeId: body.payeeId ?? null,
-        categoryId: body.categoryId ?? null,
-        memo: cleanMemo(body.memo) ?? null,
+        categoryId: body.categoryId ?? rule?.categoryId ?? null,
+        memo,
         cleared,
         createdBy: auth.memberId,
         ...(rows ? { splits: { create: rows } } : {}),
       },
       include: entryInclude,
     });
-    await audit(tx, request.id, auth.memberId, 'transaction.created', entry.id);
+    await audit(tx, request.id, auth.memberId, 'transaction.created', entry.id,
+      rule ? { categoryRuleId: rule.id, categoryId: rule.categoryId, appliesTo: 'future_transaction' } : undefined);
     return { status: 201, body: entryView(entry) };
   }));
 

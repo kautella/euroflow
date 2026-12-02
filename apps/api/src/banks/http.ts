@@ -238,9 +238,13 @@ async function commitSync(tx: Prisma.TransactionClient, snapshot: SyncSnapshot, 
       const signedAmount = magnitude === null || !directionValid ? null : magnitude * (item.credit_debit_indicator === 'DBIT' ? -1 : 1);
       const importedRow = await tx.bankImport.create({ data: { connectionId: connection.id, providerAccountUid: map.providerAccountUid, identificationHash: map.identificationHash, providerTransactionId: providerId, sourceDate: date, sourceDateRaw: dateText.slice(0, 80), amountCents: magnitude, signedAmountCents: signedAmount, sourceAmount: (item.transaction_amount?.amount ?? '').slice(0, 80), currency: issue ? null : currency, sourceCurrency: (item.transaction_amount?.currency ?? '').slice(0, 16), description, status: issue ? 'NEEDS_REVIEW' : 'IMPORTED', issue } });
       if (issue) { review++; continue; }
-      const entry = await tx.transaction.create({ data: { householdId, accountId: account.id, date: date!, amountCents: signedAmount!, currency, memo: description, cleared: false, createdBy: actorId } });
+      const rule = await tx.aiCategoryRule.findFirst({ where: { householdId, matchMemo: description } });
+      const entry = await tx.transaction.create({ data: { householdId, accountId: account.id, date: date!, amountCents: signedAmount!, currency,
+        categoryId: rule?.categoryId ?? null, memo: description, cleared: false, createdBy: actorId } });
       await tx.bankImport.update({ where: { id: importedRow.id }, data: { transactionId: entry.id } });
-      await audit(tx, requestId, actorId, 'transaction.created', entry.id); imported++;
+      await audit(tx, requestId, actorId, 'transaction.created', entry.id,
+        rule ? { categoryRuleId: rule.id, categoryId: rule.categoryId, appliesTo: 'future_transaction' } : undefined);
+      imported++;
     }
   }
   const incomplete = snapshot.pages.some(page => page.continuationKey !== null);

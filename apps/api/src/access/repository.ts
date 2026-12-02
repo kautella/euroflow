@@ -18,6 +18,8 @@ type Event = 'household.created' | 'member.added' | 'member.role_changed' | 'mem
 export type AuditEvent = Event | 'budget.group.created' | 'budget.group.updated'
   | 'budget.category.created' | 'budget.category.updated' | 'budget.assignment.updated'
   | 'budget.transaction.categorized' | 'recurring.created' | 'bank.connection.created'
+  | 'ai.configured' | 'ai.disabled' | 'ai.requested' | 'ai.proposal.created' | 'ai.proposal.accepted'
+  | 'ai.proposal.rejected' | 'ai.rule.created' | 'ai.rule.updated' | 'ai.rule.deleted'
   | 'recurring.deleted'
   | 'bank.account.mapped' | 'bank.sync.completed' | 'bank.import.reviewed';
 

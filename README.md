@@ -95,6 +95,17 @@ The Budget page shows To assign, monthly assignments, ledger activity and catego
 
 Administrators can change assignments for the current or a past month; those edits are audited and later months recalculate from the updated history. Future months can be viewed, but assignments open when the month begins. Administrators can create groups and categories and categorize reconciled entries without changing their locked financial details. Members can view the shared budget. Offline views remain read-only.
 
+### AI assistance
+
+AI assistance is optional and off until an administrator configures the OpenAI
+provider, model and encrypted API credential. Users can inspect the selected
+transaction details and prompt before explicitly sending an explanation request
+or category proposal. AI suggestions are saved for review; they never change a
+category until an administrator confirms the versioned proposal. A separate
+confirmation saves an exact payee or memo rule for future uncategorized manual,
+confirmed recurring or imported transactions only. See [AI assistance and data handling](docs/ai-assistance.md)
+for the provider boundary and the exact information sent.
+
 ### Stop, restart and upgrade
 
 ```sh
@@ -130,6 +141,11 @@ Compose provisions the runtime database login, then applies pending migrations a
 | `POST /api/recurring/:id/occurrences/confirm` | Confirm one occurrence and create its ledger entry atomically |
 | `DELETE /api/recurring/:id` | Remove a template only when it has no confirmed occurrences |
 | `GET /api/banks/aspsps`, `POST /api/banks/connect` | List Enable Banking institutions and start consent |
+| `GET /api/ai/config`, `PUT /api/ai/config`, `DELETE /api/ai/config` | Read configuration status, configure the OpenAI model and encrypted key, or disable AI |
+| `POST /api/ai/explanations` | Explicitly send a question and selected transaction context to the configured model |
+| `POST /api/ai/proposals`, `GET /api/ai/proposals` | Create inspectable category proposals or list proposal history |
+| `POST /api/ai/proposals/:id/accept`, `/reject`, `/rule` | Confirm a category, dismiss a proposal, or separately save a future-only exact-match rule |
+| `GET /api/ai/rules`, `DELETE /api/ai/rules/:id` | Inspect or remove household category rules |
 | `GET /api/banks/callback`, `POST /api/banks/continue` | Return from provider consent and resume the original admin session |
 | `PUT /api/banks/configuration` | Store encrypted Enable Banking application credentials |
 | `POST /api/banks/accounts/map` | Map or unmap a provider account to a ledger account |
