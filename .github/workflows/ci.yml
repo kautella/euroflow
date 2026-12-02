@@ -53,7 +53,7 @@ jobs:
 
   compose:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       COMPOSE_FILE: compose.yaml:compose.development.yaml:.github/compose.ci.yaml
       COMPOSE_PROFILES: development
@@ -106,6 +106,10 @@ jobs:
           test "$(migration_id)" = "$original"
       - name: Verify the roster in a browser during disconnection and recovery
         run: npm run test:browser
+      - name: Upgrade a populated M5 volume to M6
+        run: sh scripts/smoke-upgrade.sh
+      - name: Restore a synthetic ledger and credential into a fresh isolated fixture
+        run: sh scripts/smoke-backup-restore.sh
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color

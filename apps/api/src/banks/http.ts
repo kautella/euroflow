@@ -100,7 +100,10 @@ export function bankRoutes(app: FastifyInstance, settings: LedgerSettings) {
       if (!institution) throw new Problem(400, 'institution_unavailable');
       const redirect = await provider.startAuth(request.body.name, request.body.country.toUpperCase(), `${settings.origin}/api/banks/callback`, state, maxConsentDate(institution));
       return reply.send({ redirect });
-    } catch (error) { return reply.code(503).send({ error: error instanceof Error ? error.message : 'bank_unavailable' }); }
+    } catch (error) {
+      return reply.code(error instanceof Problem ? error.status : 503)
+        .send({ error: error instanceof Problem ? error.reason : 'bank_unavailable' });
+    }
   });
   app.get('/banks/callback', async (request, reply) => {
     const query = request.query as { state?: string; code?: string };

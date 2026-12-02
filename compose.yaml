@@ -1,6 +1,8 @@
 services:
   db:
     image: postgres:17-bookworm
+    platform: ${EUROFLOW_PLATFORM:-linux/arm64}
+    restart: unless-stopped
     environment:
       POSTGRES_DB: euroflow
       POSTGRES_USER: euroflow
@@ -38,6 +40,8 @@ services:
   app:
     build: .
     image: ${COMPOSE_PROJECT_NAME}-app
+    platform: ${EUROFLOW_PLATFORM:-linux/arm64}
+    restart: unless-stopped
     pull_policy: never
     environment:
       DATABASE_URL: "postgresql://euroflow_app:${APP_DB_PASSWORD:?Set a hex APP_DB_PASSWORD in .env}@db:5432/euroflow"
