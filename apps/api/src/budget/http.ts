@@ -158,7 +158,9 @@ async function buildBudget(db: PrismaClient | Prisma.TransactionClient, househol
   const calculated = calculateBudget(startMonth, [...inputs.values()], categoryIds, openingBalanceCents);
   const result = calculated[calculated.length - 1];
   const current = result.categories;
-  const assignmentVersions = new Map(assignments.map(assignment => [assignment.categoryId, assignment.version]));
+  const assignmentVersions = new Map(assignments
+    .filter(assignment => assignment.month.getTime() === selectedStart.getTime())
+    .map(assignment => [assignment.categoryId, assignment.version]));
   const categoryDetails = new Map<string, { name: string; groupId: string }>();
   const outputGroups = groups.map(group => {
     const categories = group.categories.map(category => {
