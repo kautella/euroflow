@@ -8,6 +8,7 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-600.css';
 import '@fontsource/jetbrains-mono/latin-800.css';
 import { AccountRegister, Accounts } from './accounts';
+import { BudgetPage } from './budget';
 import { Household } from './household';
 import { Payees } from './payees';
 import { Sessions } from './sessions';
@@ -17,6 +18,7 @@ import './style.css';
 const root = createRootRoute({ component: Shell });
 const routeTree = root.addChildren([
   createRoute({ getParentRoute: () => root, path: '/', component: Status }),
+  createRoute({ getParentRoute: () => root, path: '/budget', component: BudgetPage }),
   createRoute({ getParentRoute: () => root, path: '/accounts', component: Accounts }),
   createRoute({ getParentRoute: () => root, path: '/accounts/$accountId', component: AccountRegister }),
   createRoute({ getParentRoute: () => root, path: '/payees', component: Payees }),

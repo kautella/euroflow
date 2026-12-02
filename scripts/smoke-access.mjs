@@ -20,9 +20,11 @@ assert.equal(setting('NODE_ENV'), 'development');
 
 const app = 'http://' + compose('port', 'app', '3000');
 const inbox = 'http://' + compose('port', 'mailpit', '8025');
-const browserEmail = 'ComposeAdmin@example.test';
+const bootstrapEmail = 'ComposeAdmin@example.test';
 const recoveryEmail = 'ComposeRecovery@example.test';
-const email = mode === 'fresh' ? browserEmail : recoveryEmail;
+const browserEmail = 'ComposeBrowser@example.test';
+const offlineEmail = 'ComposeOffline@example.test';
+const email = mode === 'fresh' ? bootstrapEmail : recoveryEmail;
 
 function server(path, input, cookie, sessionId) {
   return globalThis.fetch(app + '/api' + path, {
@@ -80,13 +82,15 @@ assert.equal(identity.household, 'Compose household');
 assert.equal(identity.member.email, email);
 assert.equal(identity.member.role, 'ADMIN');
 if (mode === 'fresh') {
-  const invited = await server('/members', { email: recoveryEmail, role: 'ADMIN' }, cookie, identity.session.id);
-  assert.equal(invited.status, 204);
+  for (const address of [recoveryEmail, browserEmail, offlineEmail]) {
+    const invited = await server('/members', { email: address, role: 'ADMIN' }, cookie, identity.session.id);
+    assert.equal(invited.status, 204);
+  }
 }
 const roster = await server('/members', undefined, cookie);
 assert.equal(roster.status, 200);
 assert.deepEqual((await roster.json()).map(member => [member.email, member.role]), [
-  [browserEmail, 'ADMIN'], [recoveryEmail, 'ADMIN'],
+  [bootstrapEmail, 'ADMIN'], [browserEmail, 'ADMIN'], [offlineEmail, 'ADMIN'], [recoveryEmail, 'ADMIN'],
 ]);
 
 log(`Compose ${mode} passed with a real SMTP delivery to Mailpit`);

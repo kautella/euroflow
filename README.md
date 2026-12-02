@@ -59,6 +59,14 @@ Every ledger write carries a retry key in the `X-Idempotency-Key` header. If the
 
 Euroflow records setup, account, session and stored-secret changes in an append-only audit table with actor, target, request ID and timestamp. The server-only secret store encrypts values with AES-256-GCM and binds each envelope to its secret name. Its encryption key and the email code verification key are derived independently from `EUROFLOW_KEY`. SMTP configuration stays in the server's deployment environment.
 
+### Monthly budget
+
+The shared EUR budget starts in the current UTC month when the household is first set up. For an existing household, the upgrade migration starts it in the month the migration runs. The first month begins with the opening balances of cash, checking and savings accounts plus every EUR ledger posting before that month. An account added later contributes its opening balance to To assign in its creation month. Transfers wholly before or after budget start never change budget totals; a transfer with one posting on each side is shown as an opening settlement on its later posting date.
+
+The Budget page shows To assign, monthly assignments, ledger activity and category balances. Uncategorised positive entries increase To assign; uncategorised spending reduces it until an administrator assigns that entry or each split line to a category. Positive activity assigned to a category returns money there, as with a refund. Category balances above zero carry forward. A category left below zero is reset to zero in the next month and its shortfall is deducted once from To assign with the category named.
+
+Administrators can change assignments for the current or a past month; those edits are audited and later months recalculate from the updated history. Future months can be viewed, but assignments open when the month begins. Administrators can create groups and categories and categorize reconciled entries without changing their locked financial details. Members can view the shared budget. Offline views remain read-only.
+
 ### Stop, restart and upgrade
 
 ```sh
@@ -85,6 +93,10 @@ Compose provisions the runtime database login, then applies pending migrations a
 | `POST /api/transfers`, `PATCH /api/transfers/:id`, `DELETE /api/transfers/:id` | Create, edit or remove both sides of a transfer |
 | `POST /api/reconciliations` | Lock cleared entries through a statement date |
 | `POST /api/reconciliations/:id/reopen` | Unlock a reconciliation and keep its history |
+| `GET /api/budget/:month` | Server-derived monthly budget, category balances and linked activity (`YYYY-MM`) |
+| `POST /api/budget/groups`, `POST /api/budget/categories` | Create category groups and categories |
+| `PATCH /api/budget/assignments/:categoryId/:month` | Save a versioned monthly assignment |
+| `PATCH /api/transactions/:id/categories` | Categorize an entry or its split lines, including reconciled entries |
 
 ## Contribute
 

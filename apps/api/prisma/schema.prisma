@@ -45,6 +45,9 @@ model Household {
   transfers       Transfer[]
   reconciliations Reconciliation[]
   mutations       Mutation[]
+  budgets         Budget[]
+  categoryGroups  BudgetCategoryGroup[]
+  categories      BudgetCategory[]
 }
 
 model Member {
@@ -98,6 +101,7 @@ model AuditEntry {
   requestId String   @db.Uuid
   event     String
   target    String
+  details   Json?
   at        DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([at])
@@ -150,6 +154,8 @@ model Transaction {
   account          Account           @relation(fields: [accountId], references: [id])
   payeeId          String?           @db.Uuid
   payee            Payee?            @relation(fields: [payeeId], references: [id])
+  categoryId       String?           @db.Uuid
+  category         BudgetCategory?   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   date             DateTime          @db.Date
   amountCents      Int
   currency         String            @db.VarChar(3)
@@ -171,6 +177,7 @@ model Transaction {
   @@index([accountId, date])
   @@index([transferId])
   @@index([reconciliationId])
+  @@index([categoryId])
 }
 
 model TransactionSplit {
@@ -179,10 +186,67 @@ model TransactionSplit {
   transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
   payeeId       String?     @db.Uuid
   payee         Payee?      @relation(fields: [payeeId], references: [id])
+  categoryId    String?     @db.Uuid
+  category      BudgetCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   amountCents   Int
   memo          String?     @db.VarChar(280)
 
   @@index([transactionId])
+  @@index([categoryId])
+}
+
+model Budget {
+  id          Int       @id @default(1)
+  householdId Int       @default(1)
+  household   Household @relation(fields: [householdId], references: [id])
+  startMonth  DateTime  @db.Date
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([householdId])
+}
+
+model BudgetCategoryGroup {
+  id          String           @id @default(uuid()) @db.Uuid
+  householdId Int              @default(1)
+  household   Household        @relation(fields: [householdId], references: [id])
+  name        String           @db.VarChar(120)
+  position    Int              @default(0)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  categories  BudgetCategory[]
+
+  @@unique([householdId, name])
+  @@index([householdId, position])
+}
+
+model BudgetCategory {
+  id          String              @id @default(uuid()) @db.Uuid
+  householdId Int                 @default(1)
+  household   Household           @relation(fields: [householdId], references: [id])
+  groupId     String              @db.Uuid
+  group       BudgetCategoryGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  name        String              @db.VarChar(120)
+  position    Int                 @default(0)
+  createdAt   DateTime            @default(now()) @db.Timestamptz(3)
+  assignments BudgetAssignment[]
+  transactions Transaction[]
+  splits      TransactionSplit[]
+
+  @@unique([groupId, name])
+  @@index([householdId, groupId, position])
+}
+
+model BudgetAssignment {
+  id              String         @id @default(uuid()) @db.Uuid
+  categoryId      String         @db.Uuid
+  category        BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  month           DateTime       @db.Date
+  amountCents     Int
+  version         Int            @default(1)
+  updatedBy       String         @db.Uuid
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+
+  @@unique([categoryId, month])
+  @@index([month])
 }
 
 model Transfer {
