@@ -22,7 +22,7 @@ test('shows a restart-consent path when the single-use provider continuation fai
   await expect(page.getByRole('button', { name: 'Restart bank consent' })).toBeEnabled();
 });
 
-test('administrator connects the synthetic bank, maps an account and reviews recurring occurrences', async ({ page, request }) => {
+test('administrator connects the synthetic bank, maps an account and reviews recurring occurrences', async ({ context, page, request }) => {
   await signIn(page, request, admin, '/#/accounts');
   const accountName = `Sandbox checking ${Date.now().toString(36)}`;
   await page.getByRole('textbox', { name: 'Name' }).fill(accountName);
@@ -44,6 +44,12 @@ test('administrator connects the synthetic bank, maps an account and reviews rec
   await connectionCard.getByRole('button', { name: 'Sync now' }).click();
   await expect(page.getByText(/Synthetic sandbox purchase/)).toBeVisible();
   await expect(page.getByText(/Enable Banking Sandbox · .*Synthetic sandbox purchase/)).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText('Offline · read-only', { exact: true })).toBeVisible();
+  await expect(connectionCard.getByRole('button', { name: 'Sync now' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
+  await context.setOffline(false);
+  await expect(connectionCard.getByRole('button', { name: 'Sync now' })).toBeEnabled();
 
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Recurring' }).click();
   await page.getByRole('combobox', { name: 'Account' }).selectOption({ label: accountName });
@@ -56,6 +62,11 @@ test('administrator connects the synthetic bank, maps an account and reviews rec
   const upcoming = page.getByRole('heading', { name: 'Upcoming occurrences' }).locator('..');
   const due = upcoming.locator('.m4-row').filter({ hasText: description }).first();
   await expect(due).toBeVisible();
-  await due.getByRole('button', { name: 'Review and create entry' }).click();
+  const confirm = due.getByRole('button', { name: 'Review and create entry' });
+  await context.setOffline(true);
+  await expect(page.getByText('Offline · read-only', { exact: true })).toBeVisible();
+  await expect(confirm).toBeDisabled();
+  await context.setOffline(false);
+  await confirm.click();
   await expect(templates.getByText(description)).toBeVisible();
 });

@@ -69,6 +69,22 @@ test('recurring previews require confirmation and bank sync imports are traceabl
   assert.equal(imported.signedAmountCents, -1234, 'debit sign is retained on the reviewable source record');
   assert.equal(await root.transaction.count({ where: { accountId: account.id } }), 2);
 
+  const secondAccount = await write('POST', '/accounts', {
+    name: `M4 savings ${randomUUID()}`, type: 'SAVINGS', currency: 'EUR',
+  });
+  assert.equal(secondAccount.statusCode, 201, secondAccount.body);
+  const omitted = await root.bankAccountMap.create({ data: {
+    connectionId, identificationHash: 'previous-savings', providerAccountUid: 'previous-savings-uid',
+    displayName: 'Synthetic savings', currency: 'EUR',
+  } });
+  const mapSavings = (accountId: string) => write('POST', '/banks/accounts/map', {
+    connectionId, providerAccountUid: omitted.providerAccountUid, accountId,
+  });
+  const conflict = await mapSavings(account.id);
+  assert.equal(conflict.statusCode, 409, conflict.body);
+  assert.equal(conflict.json().error, 'account_already_mapped');
+  assert.equal((await mapSavings(secondAccount.json().id)).statusCode, 200);
+
   await root.bankConnection.update({ where: { id: connectionId }, data: { status: 'RENEWAL_REQUIRED' } });
   const oldUid = connection.accounts[0]!.providerAccountUid;
   const renewStart = await app.inject({ method: 'POST', url: '/api/banks/connect', payload: { name: connection.institution, country: connection.countryCode, connectionId }, headers: { origin, cookie: `__Host-euroflow=${token}`, 'x-euroflow-session': session.id, 'content-type': 'application/json' } });
@@ -81,8 +97,24 @@ test('recurring previews require confirmation and bank sync imports are traceabl
   const renewed = await root.bankAccountMap.findFirstOrThrow({ where: { connectionId, identificationHash: 'mock-account-stable-eur' } });
   assert.notEqual(renewed.providerAccountUid, oldUid, 'renewal receives a session-specific account UID');
   assert.equal(renewed.accountId, account.id, 'stable provider identity carries the explicit ledger mapping forward');
+  assert.equal(await root.bankAccountMap.count({ where: { id: omitted.id } }), 0,
+    'the renewed account list excludes mappings omitted from the new consent');
   const postRenewalSync = await write('POST', `/banks/${connectionId}/sync`, {}); assert.equal(postRenewalSync.statusCode, 200, postRenewalSync.body); assert.equal(postRenewalSync.json().imported, 0);
   assert.equal(await root.bankImport.count({ where: { connectionId } }), 1, 'reconsent does not duplicate stable provider activity');
+  const bankView = await app.inject({ url: '/api/banks', headers: { cookie: `__Host-euroflow=${token}` } });
+  const visibleAccounts = bankView.json().connections.find((item: { id: string }) => item.id === connectionId).accounts;
+  assert.deepEqual(Object.keys(visibleAccounts[0]).sort(), ['account', 'accountId', 'currency', 'displayName', 'providerAccountUid']);
+
+  const extraAccounts = await root.account.createManyAndReturn({ data: Array.from({ length: 20 }, (_, i) => ({
+    name: `Synthetic mapped account ${i} ${randomUUID()}`, type: 'SAVINGS' as const, currency: 'EUR',
+  })) });
+  await root.bankAccountMap.createMany({ data: extraAccounts.map(account => ({
+    connectionId, identificationHash: account.id, providerAccountUid: account.id,
+    displayName: account.name, currency: 'EUR', accountId: account.id,
+  })) });
+  const allAccountsSync = await write('POST', `/banks/${connectionId}/sync`, {});
+  assert.equal(allAccountsSync.statusCode, 200, allAccountsSync.body);
+  assert.equal(await root.bankImport.count({ where: { connectionId } }), 21);
 
   const lockedAccountResponse = await write('POST', '/accounts', { name: `Locked import ${randomUUID()}`, type: 'CHECKING', currency: 'EUR', openingBalanceCents: 0 });
   const lockedAccount = lockedAccountResponse.json();

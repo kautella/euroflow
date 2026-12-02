@@ -154,8 +154,14 @@ test('budget derives shared household envelopes and safely recategorizes reconci
   assert.equal(categorizedSplit.json().locked, true);
   assert.equal(categorizedSplit.json().amountCents, -1_000);
 
+  const pastFood = await write('PATCH', `/budget/assignments/${food.id}/${pastMonth}`, {
+    version: 0, amountCents: 0,
+  });
+  assert.equal(pastFood.statusCode, 200, pastFood.body);
+  const currentFood = (await get(`/budget/${currentMonth}`)).json().groups[0].categories
+    .find((category: { id: string }) => category.id === food.id);
   const assignmentFood = await write('PATCH', `/budget/assignments/${food.id}/${currentMonth}`, {
-    version: 0, amountCents: 5_000,
+    version: currentFood.assignmentVersion, amountCents: 5_000,
   });
   const assignmentTravel = await write('PATCH', `/budget/assignments/${travel.id}/${currentMonth}`, {
     version: 0, amountCents: 2_000,
