@@ -26,7 +26,11 @@ export function enableBanking(appId: string, privateKey: string, fetcher: typeof
         redirect: 'error',
         headers: { Authorization: `Bearer ${jwt(appId, privateKey)}`, Accept: 'application/json', 'Content-Type': 'application/json', ...init?.headers },
       });
-      if (!response.ok) throw new Error(`provider_${response.status}`);
+      if (!response.ok) {
+        controller.abort();
+        try { if (response.body) void response.body.cancel().catch(() => undefined); } catch { /* Aborting the request remains sufficient to release the body. */ }
+        throw new Error(`provider_${response.status}`);
+      }
       return await response.json() as T;
     } finally {
       clearTimeout(timeout);

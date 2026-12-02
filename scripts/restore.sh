@@ -10,13 +10,16 @@ if [ ! -f "$backup/database.dump" ] || [ ! -f "$backup/euroflow.key" ] || [ ! -f
   echo 'Backup must contain database.dump, euroflow.key and manifest.txt.' >&2
   exit 1
 fi
-if [ ! -f .env ]; then
-  echo 'Missing target .env.' >&2
-  exit 1
-fi
-expected=$(sed -n 's/^EUROFLOW_KEY=//p' .env)
+expected=$(docker compose config --format json | node --input-type=module -e '
+let json = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => { json += chunk; });
+process.stdin.on("end", () => {
+  const key = JSON.parse(json).services?.app?.environment?.EUROFLOW_KEY ?? "";
+  process.stdout.write(String(key));
+});')
 saved=$(cat "$backup/euroflow.key")
-if [ "${#expected}" -ne 64 ] || [ "$expected" != "$saved" ]; then
+if ! printf '%s' "$expected" | grep -Eq '^[[:xdigit:]]{64}$' || [ "$expected" != "$saved" ]; then
   echo 'Target EUROFLOW_KEY does not match the backup; encrypted credentials cannot be recovered safely.' >&2
   exit 1
 fi
@@ -38,8 +41,13 @@ if [ "$tables" != 0 ]; then
   exit 1
 fi
 
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
 docker compose run --rm --no-deps provision
-docker compose exec -T db pg_restore -U euroflow -d euroflow --no-owner --no-acl --exit-on-error < "$backup/database.dump"
-docker compose exec -T db psql -X -U euroflow -d euroflow -v ON_ERROR_STOP=1 < scripts/restore-runtime-grants.sql
-echo 'Database restored. The matching EUROFLOW_KEY is already configured in target .env; keep it protected.'
+docker compose exec -T db pg_restore --no-owner --no-acl --exit-on-error --file=- \
+  < "$backup/database.dump" > "$scratch/restore.sql"
+cat scripts/restore-runtime-grants.sql >> "$scratch/restore.sql"
+docker compose exec -T db psql -X -U euroflow -d euroflow -v ON_ERROR_STOP=1 --single-transaction -f - \
+  < "$scratch/restore.sql" > /dev/null
+echo 'Database restored. The matching EUROFLOW_KEY is already configured in the target Compose environment; keep it protected.'
 echo 'Start the app to run pending migrations: docker compose up -d --wait'

@@ -58,10 +58,13 @@ test('live institution envelopes normalize and pagination returns its unfinished
 test('bank requests reject redirects, have a deadline and hide provider response bodies', async () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-  let init: RequestInit | undefined;
+  let init: RequestInit | undefined; let bodyCancelled = false;
   const provider = enableBanking('test-app', privateKey, async (_input, options) => {
     init = options;
-    return new Response('sensitive provider diagnostic', { status: 503 });
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('sensitive provider diagnostic')); },
+      cancel() { bodyCancelled = true; },
+    }), { status: 503 });
   });
   await assert.rejects(() => provider.institutions(), error => {
     assert.equal((error as Error).message, 'provider_503');
@@ -70,6 +73,8 @@ test('bank requests reject redirects, have a deadline and hide provider response
   });
   assert.equal(init?.redirect, 'error');
   assert.ok(init?.signal instanceof AbortSignal);
+  assert.equal((init?.signal as AbortSignal).aborted, true);
+  assert.equal(bodyCancelled, true);
 });
 
 test('bank network failures reject without exposing request credentials', async () => {

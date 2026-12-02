@@ -119,6 +119,30 @@ Compose preserves the PostgreSQL volume across these commands. Keep the existing
 
 Compose provisions the runtime database login, then applies pending migrations as the database administrator. The application receives only the runtime login. Use `docker compose ps -a`, `docker compose logs db provision migrate app`, and `docker compose run --rm --no-deps migrate npm run db:status` to diagnose startup issues. Before upgrading, make and verify a backup, then stop the old app. Keep the same volume and `.env`, update the checkout, and run `docker compose up --build --wait`; pending migrations complete before the app starts. Do not remove the volume to troubleshoot startup.
 
+For an upgrade from M5, create the backup before changing the checkout: M5 does not include `scripts/backup.sh`. Run this from the still-running M5 checkout, choose a new directory, and keep the `.env` and archive in protected storage:
+
+```sh
+umask 077
+backup="$HOME/euroflow-backups/m5-before-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$(dirname "$backup")"
+mkdir -m 700 "$backup"
+docker compose exec -T db pg_dump -U euroflow -d euroflow --format=custom --no-owner --no-acl > "$backup/database.dump"
+docker compose exec -T app node -p 'process.env.EUROFLOW_KEY' > "$backup/euroflow.key"
+chmod 600 "$backup/database.dump" "$backup/euroflow.key"
+{
+  printf 'format=Euroflow PostgreSQL custom archive\n'
+  printf 'created_utc=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  printf 'database=Euroflow application database\n'
+  printf 'key_file=euroflow.key\n'
+  printf 'dump_sha256=%s\n' "$(shasum -a 256 "$backup/database.dump" | awk '{print $1}')"
+} > "$backup/manifest.txt"
+chmod 600 "$backup/manifest.txt"
+docker compose exec -T db pg_restore --list < "$backup/database.dump" > /dev/null
+test "$(shasum -a 256 "$backup/database.dump" | awk '{print $1}')" = "$(sed -n 's/^dump_sha256=//p' "$backup/manifest.txt")"
+```
+
+The saved key is the key used by the running M5 app; keep the same effective `EUROFLOW_KEY` for the M6 app after switching revisions. If an exported environment value overrides `.env`, preserve that value in the protected deployment environment or update `.env` with a protected editor before starting M6. Do not print the key. After the archive check succeeds, stop the old app, update the checkout, and start M6 with the same Compose project and PostgreSQL volume. Confirm the household and ledger data, then run `docker compose run --rm --no-deps migrate npm run db:status` to confirm migration status. CI rehearses this path by seeding a populated synthetic M5 database, upgrading the same volume to M6, and checking the preserved ledger and completed migration history.
+
 ### Backup and restore
 
 Backups contain a PostgreSQL archive and the 32-byte `EUROFLOW_KEY`; they do not contain SMTP credentials or the rest of `.env`. Create a new, access-restricted backup directory while the stack is running:
@@ -141,7 +165,7 @@ docker compose up -d --build --wait
 docker compose run --rm --no-deps migrate npm run db:status
 ```
 
-Restore verifies the archive checksum and matching credential key, provisions the runtime database role, reapplies its least-privilege table grants, and refuses to run while the app is running or when the target database contains tables. It never drops or cleans tables. If a rehearsal target is not empty, stop and choose a different project name; do not remove volumes or overwrite an existing household to make the check pass. Confirm the recovered household, ledger totals and bank/AI credential status through the app without displaying credential values. Retain the original deployment until the recovery has been checked.
+Restore verifies the archive checksum and compares its saved key with the key Compose will actually pass to the target app, provisions the runtime database role, and refuses to run while the app is running or when the target database contains tables. Schema, data and least-privilege runtime grants apply in one PostgreSQL transaction. A checksum or key mismatch is rejected before database changes. If an import or grant fails, PostgreSQL rolls back the transaction; verify the target remains empty before retrying the same restore. If it contains any application tables, stop and use a different isolated Compose project and volume. Restore never drops or cleans tables. Do not remove volumes or overwrite an existing household to make a rehearsal pass. Confirm the recovered household, ledger totals and bank/AI credential status through the app without displaying credential values. Retain the original deployment until the recovery has been checked.
 
 The Compose release targets Apple Silicon (`linux/arm64`). Startup, database readiness, and migration execution are health-gated. CI covers clean installation, database interruption/recovery, and migration continuity. Live Enable Banking validation is a separate operator check requiring an approved sandbox application and remains unperformed by the synthetic checks.
 
@@ -208,7 +232,7 @@ Run `npm run test:integration` with a disposable PostgreSQL database named `euro
 
 For Vite hot reload, set `EUROFLOW_ORIGIN=http://127.0.0.1:5173` on the Compose app and keep its upstream port at 3000. Start Vite with `npm run dev:web -- --host 127.0.0.1 --strictPort`. Rebuild and restart Compose after API changes. Enable the versioned whitespace and lint checks with `git config --local core.hooksPath .githooks` in a fresh contributor clone.
 
-CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning, migration history across restart, browser flows, and archive recovery into a new isolated Compose fixture with synthetic ledger and encrypted credential data. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
+CI checks fresh startup, mail delivery, database stall and recovery, runtime login reprovisioning, migration history across restart, browser flows, a populated M5-to-M6 volume upgrade, and archive recovery into a new isolated Compose fixture with synthetic ledger and encrypted credential data. The recovery smoke also checks effective-key matching, checksum rejection, transactional rollback after an injected late import failure, an unchanged empty target, and a successful retry. Use `sh scripts/smoke-compose.sh` against a running stack for the web and database checks. Run `node scripts/smoke-access.mjs fresh` on an empty development stack to exercise bootstrap through Mailpit, then `node scripts/smoke-access.mjs restart` after recreating the stack with the same volume. Use the same Compose configuration for the stack and for the smoke scripts.
 
 After a successful SMTP smoke run, install Chromium with `npm exec --workspace @euroflow/web -- playwright install --only-shell chromium` and run `npm run test:browser` against the same disposable stack. The browser tests sign in through Mailpit, verify the roster during disconnection and recovery, then create account register entries and a reconciliation before signing out. For alternate loopback ports, set `EUROFLOW_BROWSER_BASE_URL` and `EUROFLOW_BROWSER_MAIL_URL`.
 

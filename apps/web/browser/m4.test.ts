@@ -2,6 +2,26 @@ import { expect, test } from '@playwright/test';
 import { signIn } from './session';
 
 const admin = process.env.EUROFLOW_BROWSER_M4_ADMIN ?? 'ComposeRecovery@example.test';
+test('shows a restart-consent path when the single-use provider continuation fails', async ({ page, request }) => {
+  await signIn(page, request, admin, '/#/banks');
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Status' }).click();
+  let continuationCalled = false;
+  await page.route('**/api/banks/continue', route => {
+    continuationCalled = true;
+    return route.fulfill({
+      status: 503,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'bank_unavailable' }),
+    });
+  });
+  await page.goto(`/#/banks?consent=${'a'.repeat(43)}`);
+  await expect.poll(() => continuationCalled).toBe(true);
+  await expect(page.getByRole('alert')).toContainText('This return link can be used only once. Choose the institution again and restart consent.');
+  await page.getByRole('combobox', { name: 'Country' }).selectOption('PT');
+  await page.getByRole('combobox', { name: 'Institution' }).selectOption('Enable Banking Sandbox');
+  await expect(page.getByRole('button', { name: 'Restart bank consent' })).toBeEnabled();
+});
+
 test('administrator connects the synthetic bank, maps an account and reviews recurring occurrences', async ({ page, request }) => {
   await signIn(page, request, admin, '/#/accounts');
   const accountName = `Sandbox checking ${Date.now().toString(36)}`;
