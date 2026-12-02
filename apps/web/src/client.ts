@@ -85,12 +85,12 @@ function writeKey() {
 }
 
 export async function request<T>(path: string, method = 'GET', body?: object, sessionId?: string,
-  key?: string): Promise<T> {
-  return sendRequest(path, method, body === undefined ? undefined : JSON.stringify(body), sessionId, key);
+  key?: string, timeoutMs = 8000): Promise<T> {
+  return sendRequest(path, method, body === undefined ? undefined : JSON.stringify(body), sessionId, key, timeoutMs);
 }
 
 async function sendRequest<T>(path: string, method: string, body?: string, sessionId?: string,
-  key?: string): Promise<T> {
+  key?: string, timeoutMs = 8000): Promise<T> {
   const headers: Record<string, string> = {};
   if (sessionId) headers['X-Euroflow-Session'] = sessionId;
   if (key) headers['X-Idempotency-Key'] = key;
@@ -98,7 +98,7 @@ async function sendRequest<T>(path: string, method: string, body?: string, sessi
   const response = await fetch('/api' + path, {
     method,
     cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(timeoutMs),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(method === 'GET' || body === undefined ? {} : { body }),
   });

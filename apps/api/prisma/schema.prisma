@@ -53,6 +53,7 @@ model Household {
   aiConfiguration AiConfiguration?
   aiProposals AiCategoryProposal[]
   categoryRules AiCategoryRule[]
+  aiEgressConfirmations AiEgressConfirmation[]
 }
 
 model Member {
@@ -69,6 +70,7 @@ model Member {
   aiProposalsCreated AiCategoryProposal[] @relation("AiProposalAuthor")
   aiProposalsReviewed AiCategoryProposal[] @relation("AiProposalReviewer")
   aiCategoryRulesCreated AiCategoryRule[] @relation("AiRuleAuthor")
+  aiEgressConfirmations AiEgressConfirmation[]
 }
 
 model LoginSession {
@@ -79,6 +81,7 @@ model LoginSession {
   expiresAt   DateTime  @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
   member      Member    @relation(fields: [memberId], references: [id])
+  aiEgressConfirmations AiEgressConfirmation[]
 
   @@index([memberId, revokedAt])
   @@index([expiresAt])
@@ -170,6 +173,28 @@ model AiCategoryRule {
   @@unique([householdId, payeeId])
   @@unique([householdId, matchMemo])
   @@index([categoryId])
+}
+
+model AiEgressConfirmation {
+  id String @id @default(uuid()) @db.Uuid
+  householdId Int @default(1)
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  memberId String @db.Uuid
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  sessionId String @db.Uuid
+  session LoginSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  operation String @db.VarChar(16)
+  provider String @db.VarChar(32)
+  model String @db.VarChar(120)
+  fingerprint String @db.VarChar(64)
+  input Json
+  transactionIds String[] @db.Uuid
+  categoryIds String[] @db.Uuid
+  status String @default("READY") @db.VarChar(16)
+  result Json?
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([memberId, sessionId, status, expiresAt])
 }
 
 model Account {

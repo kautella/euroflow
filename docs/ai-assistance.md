@@ -1,16 +1,23 @@
 # AI assistance
 
-AI assistance is optional and disabled until a household administrator configures it.
-M5 supports the OpenAI Responses API at the fixed endpoint `api.openai.com`; it
-does not accept custom API URLs or proxy hosts. The household chooses a model ID
-and supplies an OpenAI API key in **AI insights → Provider configuration**.
+AI assistance is optional and disabled until a household administrator
+explicitly selects the supported OpenAI provider and configures it. M5 supports
+the OpenAI Responses API at the fixed endpoint `api.openai.com`; it does not
+accept custom API URLs or proxy hosts. The household chooses a model ID and
+supplies an OpenAI API key in **AI insights → Provider configuration**.
 The API key is encrypted with Euroflow's existing household secret store. It is
 never returned to the browser or written to application logs. Disabling AI
 deletes the stored key and model configuration.
 
-Euroflow makes no AI provider request during startup, sign-in, page loading, or
-configuration. Each explanation or categorization call requires an explicit
-user action and a second acknowledgement after reviewing the request context.
+Euroflow makes no AI provider request during startup, sign-in, page loading,
+preview generation, or configuration. A local server preview shows the exact
+context. It is bound to the member's current session and configuration, expires
+after five minutes, and is rejected if the provider/model, credential, selected
+transactions, or category list changes before confirmation. The preview can be
+used for one provider request only; repeated submissions are rejected as
+already in progress or consumed, without repeating egress. Preview fields and
+selection IDs are cleared after completion or failure, and expired previews are
+purged periodically.
 The assistant sends only the typed question, selected transactions' dates,
 amounts, currency, payee names and memo, and (for categorization only) available
 category names and group names. Euroflow substitutes temporary selection and
@@ -27,10 +34,14 @@ Model output is treated as untrusted. Categorization responses must match the
 expected schema, refer only to this request's temporary references, and resolve
 to categories in the same household. Proposals are saved with their model,
 requesting member, reason, confidence and transaction version. A household
-administrator must confirm each proposal; Euroflow rechecks the transaction
-version and category before applying it through the audited ledger write path.
-Any household member may dismiss a proposal. Saving a category rule is a second,
-separate administrator action after acceptance. A rule matches either one
+administrator must confirm each proposal; Euroflow takes the account lock and
+atomically claims the proposal before rechecking the transaction version and
+category through the audited ledger write path. Any household member may
+dismiss a proposal, with an atomic status transition so acceptance and dismissal
+cannot both win. Pending proposals and reviewed history are separately
+paginated and remain inspectable when provider calls are off. Saving a category
+rule is a second, separate administrator action after acceptance. Confirmation
+is bound to the displayed matcher, category and transaction version. A rule matches either one
 exact payee or one exact memo. It affects only later uncategorized manual
 transactions, confirmed recurring occurrences, or bank imports. It never
 changes earlier transactions. Existing explicit categories take precedence.
