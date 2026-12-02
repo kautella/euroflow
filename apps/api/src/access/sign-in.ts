@@ -120,6 +120,11 @@ export function signInRoutes(app: FastifyInstance, settings: AccessSettings) {
         data: { name: name.trim(), members: { create: { email: recipient, role: 'ADMIN' } } },
         select: { id: true, members: { select: { id: true } } },
       });
+      const now = new Date();
+      await tx.budget.create({ data: {
+        id: 1, householdId: household.id,
+        startMonth: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
+      } });
       const [admin] = household.members;
       await record(tx, request.id, admin.id, 'household.created', String(household.id));
       return { session: await openSession(tx, admin.id, request.id) };

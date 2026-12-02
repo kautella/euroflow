@@ -15,8 +15,13 @@ type Event = 'household.created' | 'member.added' | 'member.role_changed' | 'mem
   | 'transfer.created' | 'transfer.updated' | 'transfer.deleted'
   | 'reconciliation.locked' | 'reconciliation.reopened' | 'ledger.adjustment';
 
-export function record(db: DB, requestId: string, actorId: string, event: Event, target: string) {
-  return db.auditEntry.create({ data: { requestId, actorId, event, target } });
+export type AuditEvent = Event | 'budget.group.created' | 'budget.group.updated'
+  | 'budget.category.created' | 'budget.category.updated' | 'budget.assignment.updated'
+  | 'budget.transaction.categorized';
+
+export function record(db: DB, requestId: string, actorId: string, event: AuditEvent, target: string,
+  details?: Prisma.InputJsonValue) {
+  return db.auditEntry.create({ data: { requestId, actorId, event, target, ...(details ? { details } : {}) } });
 }
 
 export async function serialize(db: DB, purpose: 'bootstrap' | 'member-management') {

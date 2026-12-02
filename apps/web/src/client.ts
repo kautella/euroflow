@@ -34,10 +34,12 @@ export type Transfer = {
 };
 export type Split = {
   id: string; amountCents: number; memo: string | null; payee: { id: string; name: string } | null;
+  category: { id: string; name: string } | null;
 };
 export type Entry = {
   id: string; accountId: string; date: string; amountCents: number; currency: string;
-  payee: { id: string; name: string } | null; memo: string | null; cleared: boolean;
+  payee: { id: string; name: string } | null; category: { id: string; name: string } | null;
+  memo: string | null; cleared: boolean;
   kind: 'STANDARD' | 'ADJUSTMENT'; transferId: string | null; transfer: Transfer | null;
   reconciliationId: string | null; locked: boolean; version: number;
   createdAt: string; updatedAt: string; splits: Split[];
@@ -49,6 +51,26 @@ export type Reconciliation = {
   createdAt: string; updatedAt: string; reopenedAt: string | null;
 };
 export type Register = { account: Account; entries: Entry[]; reconciliations: Reconciliation[] };
+export type BudgetCategory = {
+  id: string; name: string; position: number; assignmentVersion: number;
+  assignedCents: number; activityCents: number; availableCents: number;
+};
+export type BudgetGroup = {
+  id: string; name: string; position: number; assignedCents: number;
+  activityCents: number; availableCents: number; categories: BudgetCategory[];
+};
+export type BudgetActivity = {
+  entryId: string; version: number; date: string; payee: string | null; memo: string | null;
+  account: string; locked: boolean; splitId: string | null; amountCents: number; description: string;
+  categoryId: string | null; categoryName: string | null;
+};
+export type Budget = {
+  month: string; startMonth: string; currentMonth: string; canAssign: boolean;
+  openingBalanceCents: number; toAssignCents: number; assignedCents: number;
+  activityCents: number; availableCents: number; uncategorizedCents: number;
+  overspendingCents: number; overspendingByCategory: { categoryId: string; amountCents: number; categoryName: string }[];
+  groups: BudgetGroup[]; activity: BudgetActivity[];
+};
 
 export class RequestError extends Error {
   constructor(public status: number, public reason: string, public sessionId?: string,
@@ -247,6 +269,14 @@ const messages: Record<string, string> = {
   write_pending: 'Retry the previous write before submitting another change.',
   write_in_progress: 'A ledger write is still in progress.',
   entry_locked: 'This entry is locked by a reconciliation. Reopen the reconciliation to change it.',
+  budget_unavailable: 'The household budget is not available yet. Reload and try again.',
+  before_budget_start: 'That month is before the budget start month.',
+  future_month: 'Assignments open when the month begins.',
+  group_exists: 'A category group with this name already exists.',
+  group_missing: 'This category group no longer exists.',
+  category_exists: 'A category with this name already exists in the group.',
+  category_missing: 'This category no longer exists.',
+  split_categories_required: 'Choose a category for each split line.',
   transfer_entry: 'This is one side of a transfer. Edit the transfer instead.',
   transfer_missing: 'This transfer no longer exists.',
   transfer_accounts: 'Choose two different accounts for a transfer.',

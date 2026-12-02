@@ -69,6 +69,7 @@ export type EntryView = {
   amountCents: number;
   currency: string;
   payee: { id: string; name: string } | null;
+  category: { id: string; name: string } | null;
   memo: string | null;
   cleared: boolean;
   kind: Transaction['kind'];
@@ -84,6 +85,7 @@ export type EntryView = {
     amountCents: number;
     memo: string | null;
     payee: { id: string; name: string } | null;
+    category: { id: string; name: string } | null;
   }[];
 };
 
@@ -91,6 +93,7 @@ const legStatus = { accountId: true, date: true, cleared: true, lockedAt: true }
 
 export const entryInclude = {
   payee: { select: { id: true, name: true } },
+  category: { select: { id: true, name: true } },
   transfer: {
     select: {
       id: true, fromAccountId: true, toAccountId: true, date: true, amountCents: true,
@@ -103,6 +106,7 @@ export const entryInclude = {
     select: {
       id: true, amountCents: true, memo: true,
       payee: { select: { id: true, name: true } },
+      category: { select: { id: true, name: true } },
     },
   },
 } satisfies Prisma.TransactionInclude;
@@ -161,6 +165,7 @@ export function entryView(entry: EntryRecord): EntryView {
     amountCents: entry.amountCents,
     currency: entry.currency,
     payee: entry.payee,
+    category: entry.category,
     memo: entry.memo,
     cleared: entry.cleared,
     kind: entry.kind,
@@ -176,6 +181,7 @@ export function entryView(entry: EntryRecord): EntryView {
       amountCents: split.amountCents,
       memo: split.memo,
       payee: split.payee,
+      category: split.category,
     })),
   };
 }
@@ -294,8 +300,9 @@ export async function lockPayee(tx: DB, householdId: number, payeeId: string) {
   return tx.payee.findUniqueOrThrow({ where: { id: rows[0].id } });
 }
 
-export async function audit(tx: DB, requestId: string, actorId: string, event: Parameters<typeof record>[3], target: string) {
-  await record(tx, requestId, actorId, event, target);
+export async function audit(tx: DB, requestId: string, actorId: string, event: Parameters<typeof record>[3], target: string,
+  details?: import('../generated/prisma/client.js').Prisma.InputJsonValue) {
+  await record(tx, requestId, actorId, event, target, details);
 }
 
 export function splitTotal(splits: { amountCents: number }[]) {

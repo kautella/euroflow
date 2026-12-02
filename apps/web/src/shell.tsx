@@ -41,7 +41,7 @@ export function Shell() {
       // The server rejected this session: drop the signed-in view and its private
       // cache now, even if the follow-up status check cannot reach the server.
       queryClient.removeQueries({ predicate: query =>
-        ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0])) });
+        ['members', 'sessions', 'accounts', 'account', 'payees', 'budget'].includes(String(query.queryKey[0])) });
       queryClient.setQueryData<AccessState>(['access'], previous => previous && {
         ...previous, phase: 'login', identity: null, setupAvailable: false,
       });
@@ -74,7 +74,7 @@ export function Shell() {
 
   useEffect(() => {
     queryClient.removeQueries({ predicate: query =>
-      ['members', 'sessions', 'accounts', 'account', 'payees'].includes(String(query.queryKey[0]))
+      ['members', 'sessions', 'accounts', 'account', 'payees', 'budget'].includes(String(query.queryKey[0]))
       && query.queryKey[1] !== sessionId });
     setSignOutError('');
   }, [queryClient, sessionId]);
@@ -111,6 +111,8 @@ export function Shell() {
     setRetryMessage(undefined);
     try {
       await run(() => ledgerWriter.write(path, method, body, actor, onRetryConfirmed));
+      await queryClient.invalidateQueries({ predicate: query =>
+        String(query.queryKey[0]) === 'budget' && query.queryKey[1] === sessionId });
     } finally {
       updatePendingLedger();
     }
@@ -122,7 +124,7 @@ export function Shell() {
       if (!await run(() => ledgerWriter.retry(actor))) return;
       setRetryMessage({ session: actor.sessionId, text: 'Previous ledger write confirmed.', tone: 'notice' });
       await queryClient.invalidateQueries({ predicate: query =>
-        ['accounts', 'account', 'payees'].includes(String(query.queryKey[0])) && query.queryKey[1] === sessionId });
+        ['accounts', 'account', 'payees', 'budget'].includes(String(query.queryKey[0])) && query.queryKey[1] === sessionId });
     } catch (error) {
       setRetryMessage({ session: actor.sessionId, text: describe(error), tone: 'error' });
     } finally {
@@ -153,6 +155,7 @@ export function Shell() {
         <header className="sidebar-title"><Brand /><p>{identity.household}</p></header>
         <nav aria-label="Main navigation">
           <Link to="/" activeOptions={{ exact: true }}>Status</Link>
+          <Link to="/budget">Budget</Link>
           <Link to="/accounts">Accounts</Link>
           <Link to="/payees">Payees</Link>
           <Link to="/household">Household</Link>

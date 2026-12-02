@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './session';
 
-const admin = 'ComposeAdmin@example.test';
+const admin = process.env.EUROFLOW_BROWSER_ADMIN ?? 'ComposeAdmin@example.test';
 
 test('the loaded roster becomes read-only offline and editing returns on reconnect', async ({ context, page, request }) => {
   await signIn(page, request, admin, '/#/household');

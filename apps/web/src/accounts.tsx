@@ -125,7 +125,7 @@ function AccountList() {
   </>;
 }
 
-type SplitDraft = { amount: string; payeeId: string; memo: string };
+type SplitDraft = { amount: string; payeeId: string; categoryId: string; memo: string };
 
 export function AccountRegister() {
   const { accountId } = useParams({ strict: false }) as { accountId: string };
@@ -264,6 +264,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
     setSplits(entry.splits.map(line => ({
       amount: centsInput(line.amountCents),
       payeeId: line.payee?.id ?? '',
+      categoryId: line.category?.id ?? '',
       memo: line.memo ?? '',
     })));
     document.getElementById('entry-form')?.scrollIntoView({ block: 'start' });
@@ -275,7 +276,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
       setMessage({ text: 'Enter a non-zero amount in euros.', tone: 'error' });
       return;
     }
-    let splitLines: { amountCents: number; payeeId: string | null; memo: string | null }[] | null = null;
+    let splitLines: { amountCents: number; payeeId: string | null; categoryId: string | null; memo: string | null }[] | null = null;
     if (splitMode) {
       if (splits.length === 0) {
         setMessage({ text: 'Add at least one split line.', tone: 'error' });
@@ -292,6 +293,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
       splitLines = splits.map(line => ({
         amountCents: parseMoney(line.amount) as number,
         payeeId: line.payeeId || null,
+        categoryId: line.categoryId || null,
         memo: line.memo.trim() || null,
       }));
     }
@@ -299,6 +301,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
       date,
       amountCents: signedAmount,
       payeeId: payeeId || null,
+      categoryId: editing?.category?.id ?? null,
       memo: memo.trim() || null,
       cleared,
     };
@@ -480,7 +483,10 @@ function RegisterBody({ accountId }: { accountId: string }) {
             onChange={event => setCleared(event.target.checked)} />Cleared</label>
           <label className="choice"><input type="checkbox" checked={splitMode} onChange={event => {
             setSplitMode(event.target.checked);
-            if (event.target.checked && splits.length === 0) setSplits([{ amount: '', payeeId: '', memo: '' }, { amount: '', payeeId: '', memo: '' }]);
+            if (event.target.checked && splits.length === 0) setSplits([
+              { amount: '', payeeId: '', categoryId: '', memo: '' },
+              { amount: '', payeeId: '', categoryId: '', memo: '' },
+            ]);
           }} />Split across payees</label>
           <div className="buttons">
             <Button type="submit" appearance="primary">{pending && <Spinner />}{editing ? 'Save entry' : 'Add entry'}</Button>
@@ -517,7 +523,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
           <Button appearance="quiet" aria-label={`Remove split line ${index + 1}`}
             onClick={() => setSplits(current => current.filter((_, at) => at !== index))}>Remove</Button>
         </div>)}
-        <Button onClick={() => setSplits(current => [...current, { amount: '', payeeId: '', memo: '' }])}>Add split line</Button>
+        <Button onClick={() => setSplits(current => [...current, { amount: '', payeeId: '', categoryId: '', memo: '' }])}>Add split line</Button>
       </div>}
     </Card>}
 
@@ -605,6 +611,7 @@ function RegisterBody({ accountId }: { accountId: string }) {
                   <ul>{entry.splits.map(line => <li key={line.id}>
                     <span className="money">{money(line.amountCents, entry.currency)}</span>
                     {line.payee && <> · {line.payee.name}</>}
+                    {line.category && <> · {line.category.name}</>}
                     {line.memo && <> · {line.memo}</>}
                   </li>)}</ul>
                 </details> : !entry.payee && !entry.transfer && '—'}

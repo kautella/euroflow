@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './session';
 
-const admin = 'ComposeAdmin@example.test';
+const admin = process.env.EUROFLOW_BROWSER_ADMIN ?? 'ComposeAdmin@example.test';
 
 test('an administrator records entries, pairs a transfer and locks a statement', async ({ page, request }) => {
   await signIn(page, request, admin, '/#/accounts');

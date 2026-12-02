@@ -184,6 +184,21 @@ a.action { text-decoration: none; }
 .split-head { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
 .split-line { display: grid; align-items: end; gap: 12px; grid-template-columns: minmax(110px, .8fr) minmax(140px, 1fr) minmax(160px, 1.4fr) auto; }
 .mismatch { display: grid; gap: 12px; }
+.budget-month-control { display: flex; gap: 8px; align-items: end; }
+.budget-month-control .field { width: 150px; }
+.budget-summaries { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
+.budget-summary { min-width: 0; display: grid; gap: 8px; padding: 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+.budget-summary strong { font-size: 20px; font-weight: 600; }
+.budget-note { font-size: 12px; }
+.budget-forms { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.budget-group-row { background: var(--table-head); font-weight: 600; }
+.budget-category-name { padding-inline-start: 28px; }
+.budget-activity-memo { display: block; margin-top: 2px; }
+.budget-month-control .action { min-width: 36px; }
+@media (max-width: 720px) {
+  .budget-month-control .field { width: 125px; }
+  .budget-month-control .action { min-height: 36px; }
+}
 
 @media (max-width: 720px) {
   .workspace { display: block; }

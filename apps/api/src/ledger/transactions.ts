@@ -12,6 +12,7 @@ import {
 const split = Type.Object({
   amountCents: nonZeroMoney,
   payeeId: Type.Optional(Type.Union([id, Type.Null()])),
+  categoryId: Type.Optional(Type.Union([id, Type.Null()])),
   memo: Type.Optional(Type.Union([Type.String({ maxLength: 280 }), Type.Null()])),
 }, strict);
 
@@ -25,6 +26,7 @@ const create = Type.Object({
   date: day,
   amountCents: nonZeroMoney,
   payeeId: Type.Optional(Type.Union([id, Type.Null()])),
+  categoryId: Type.Optional(Type.Union([id, Type.Null()])),
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
   cleared: Type.Optional(Type.Boolean()),
   splits,
@@ -35,6 +37,7 @@ const change = Type.Object({
   date: Type.Optional(day),
   amountCents: Type.Optional(nonZeroMoney),
   payeeId: Type.Optional(Type.Union([id, Type.Null()])),
+  categoryId: Type.Optional(Type.Union([id, Type.Null()])),
   memo: Type.Optional(Type.Union([memoField, Type.Null()])),
   cleared: Type.Optional(Type.Boolean()),
   splits,
@@ -60,10 +63,14 @@ async function splitRows(tx: DB, householdId: number, input: SplitInput[] | null
   for (const line of input) {
     if (line.amountCents === 0) throw new Problem(400, 'invalid_money');
     if (line.payeeId) await requirePayee(tx, householdId, line.payeeId);
+    if (line.categoryId && !await tx.budgetCategory.findFirst({
+      where: { id: line.categoryId, householdId }, select: { id: true },
+    })) throw new Problem(404, 'category_missing');
   }
   return input.map(line => ({
     amountCents: line.amountCents,
     payeeId: line.payeeId ?? null,
+    categoryId: line.categoryId ?? null,
     memo: cleanMemo(line.memo) ?? null,
   }));
 }
@@ -79,6 +86,9 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     const cleared = body.cleared ?? false;
     await requireOpenEntryDate(tx, account.id, date, cleared);
     if (body.payeeId) await requirePayee(tx, auth.householdId, body.payeeId);
+    if (body.categoryId && !await tx.budgetCategory.findFirst({
+      where: { id: body.categoryId, householdId: auth.householdId }, select: { id: true },
+    })) throw new Problem(404, 'category_missing');
     const rows = await splitRows(tx, auth.householdId, body.splits, body.amountCents);
     const entry = await tx.transaction.create({
       data: {
@@ -88,6 +98,7 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
         amountCents: body.amountCents,
         currency: account.currency,
         payeeId: body.payeeId ?? null,
+        categoryId: body.categoryId ?? null,
         memo: cleanMemo(body.memo) ?? null,
         cleared,
         createdBy: auth.memberId,
@@ -127,6 +138,10 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
     if (body.payeeId !== undefined && body.payeeId !== null) {
       await requirePayee(tx, auth.householdId, body.payeeId);
     }
+    if (body.categoryId !== undefined && body.categoryId !== null
+      && !await tx.budgetCategory.findFirst({ where: { id: body.categoryId, householdId: auth.householdId }, select: { id: true } })) {
+      throw new Problem(404, 'category_missing');
+    }
     const date = body.date === undefined ? current.date : parseDay(body.date);
     const cleared = body.cleared ?? current.cleared;
     const memo = body.memo === undefined ? current.memo : cleanMemo(body.memo);
@@ -142,6 +157,7 @@ export function transactionRoutes(app: FastifyInstance, settings: LedgerSettings
         ...(body.date !== undefined ? { date } : {}),
         ...(body.amountCents !== undefined ? { amountCents } : {}),
         ...(body.payeeId !== undefined ? { payeeId: body.payeeId } : {}),
+        ...(body.categoryId !== undefined ? { categoryId: body.categoryId } : {}),
         ...(body.memo !== undefined ? { memo } : {}),
         ...(body.cleared !== undefined ? { cleared: body.cleared } : {}),
         ...(rows === null ? { splits: { deleteMany: {} } } : {}),
