@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox';
 import type { Static } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
-import { record } from '../access/repository.js';
+import { lockMember, record } from '../access/repository.js';
 import { ledgerCookie, authorize, bind, Problem, read, strict, write } from '../ledger/http.js';
 import type { LedgerSettings } from '../ledger/http.js';
 import { audit, lockAccount, parseDay } from '../ledger/shared.js';
@@ -11,6 +11,9 @@ import { enableBanking, mockBankProvider } from './provider.js';
 import type { BankProvider, Institution, RemoteTransaction } from './provider.js';
 
 type BankSettings = LedgerSettings & { provider?: BankProvider };
+async function lockConnection(tx: Prisma.TransactionClient, id: string, householdId: number) {
+  await tx.$queryRaw`SELECT id FROM "BankConnection" WHERE id = ${id}::uuid AND "householdId" = ${householdId} FOR UPDATE`;
+}
 const config = Type.Object({ applicationId: Type.String({ minLength: 1, maxLength: 200 }), privateKey: Type.String({ minLength: 100, maxLength: 12000 }) }, strict);
 const authStart = Type.Object({ name: Type.String({ minLength: 1, maxLength: 120 }), country: Type.String({ minLength: 2, maxLength: 2 }), connectionId: Type.Optional(Type.String({ format: 'uuid' })) }, strict);
 const mapping = Type.Object({ connectionId: Type.String({ format: 'uuid' }), providerAccountUid: Type.String({ minLength: 1, maxLength: 160 }), accountId: Type.Union([Type.String({ format: 'uuid' }), Type.Null()]) }, strict);
@@ -76,7 +79,10 @@ export function bankRoutes(app: FastifyInstance, settings: LedgerSettings) {
   app.addHook('onClose', async () => { if (syncTimer) clearInterval(syncTimer); });
   app.get('/banks', async (request, reply) => read(settings, request, reply, async (db, auth) => {
     await db.bankConnection.updateMany({ where: { householdId: auth.householdId, status: 'ACTIVE', consentUntil: { lte: new Date() } }, data: { status: 'RENEWAL_REQUIRED' } });
-    const connections = await db.bankConnection.findMany({ where: { householdId: auth.householdId }, include: { accounts: { include: { account: { select: { id: true, name: true, currency: true } } } }, _count: { select: { imports: { where: { status: { in: ['IMPORTED', 'NEEDS_REVIEW'] } } } } }, }, orderBy: { createdAt: 'desc' } });
+    const connections = await db.bankConnection.findMany({ where: { householdId: auth.householdId }, include: { accounts: { select: {
+      providerAccountUid: true, displayName: true, currency: true, accountId: true,
+      account: { select: { id: true, name: true, currency: true } },
+    } } }, orderBy: { createdAt: 'desc' } });
     return { configured: Boolean(await db.householdSecret.findUnique({ where: { name: 'enablebanking.application_id' } })) || process.env.EUROFLOW_BANK_MODE === 'mock', connections: connections.map(connection => ({ id: connection.id, institution: connection.institution, countryCode: connection.countryCode, consentUntil: connection.consentUntil, status: connection.status, lastSyncAt: connection.lastSyncAt, lastSyncStatus: connection.lastSyncStatus, lastSyncError: connection.lastSyncError, accounts: connection.accounts })) };
   }));
   app.put<{ Body: Static<typeof config> }>('/banks/configuration', { schema: { body: config } }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
@@ -125,30 +131,46 @@ export function bankRoutes(app: FastifyInstance, settings: LedgerSettings) {
       const claimed = await settings.db.bankConsentState.updateMany({ where: { state: state.state, continuationToken: request.body.token, memberId: auth.memberId, sessionId: auth.sessionId, expiresAt: { gt: new Date() }, consumedAt: null }, data: { consumedAt: new Date(), continuationToken: null, providerCode: null } });
       if (!claimed.count) throw new Problem(409, 'consent_state_used');
       const result = await (await configured(bank, settings.db as never)).exchange(state.providerCode);
-      let connectionId: string;
-      if (state.renewalConnectionId) {
-        const old = await settings.db.bankConnection.findFirst({ where: { id: state.renewalConnectionId, householdId: auth.householdId } });
-        if (!old) throw new Problem(404, 'connection_missing');
-        await settings.db.$transaction(async tx => {
-          await tx.bankConnection.update({ where: { id: old.id }, data: { institution: result.institution, countryCode: state.country, consentUntil: new Date(result.validUntil), status: 'ACTIVE', nextSyncAt: new Date() } });
-          for (const account of result.accounts) {
-            const stable = stableAccountIdentity(account);
-            const prior = await tx.bankAccountMap.findFirst({ where: { connectionId: old.id, identificationHash: stable } });
-            if (prior) await tx.bankAccountMap.update({ where: { id: prior.id }, data: { providerAccountUid: account.uid, syncCursor: null, syncFrom: null, syncTo: null, displayName: account.name || account.uid, currency: account.currency.toUpperCase() } });
-            else await tx.bankAccountMap.create({ data: { connectionId: old.id, providerAccountUid: account.uid, identificationHash: stable, displayName: account.name || account.uid, currency: account.currency.toUpperCase() } });
+      const connectionId = await settings.db.$transaction(async tx => {
+        await lockMember(tx, 'id', auth.memberId);
+        const current = await authorize(tx, request, ledgerCookie(settings.origin), true);
+        bind(request, current);
+        const data = { institution: result.institution, countryCode: state.country, consentUntil: new Date(result.validUntil) };
+        const accounts = result.accounts.map(account => ({
+          providerAccountUid: account.uid, identificationHash: stableAccountIdentity(account),
+          displayName: account.name || account.uid, currency: account.currency.toUpperCase(),
+        }));
+        let connection;
+        if (state.renewalConnectionId) {
+          const where = { id: state.renewalConnectionId, householdId: current.householdId };
+          const updated = await tx.bankConnection.updateMany({ where, data: { ...data, status: 'ACTIVE', nextSyncAt: new Date() } });
+          if (!updated.count) throw new Problem(404, 'connection_missing');
+          connection = where;
+          await tx.bankAccountMap.deleteMany({ where: {
+            connectionId: connection.id, identificationHash: { notIn: accounts.map(account => account.identificationHash) },
+          } });
+          for (const account of accounts) {
+            const prior = await tx.bankAccountMap.findFirst({ where: { connectionId: connection.id, identificationHash: account.identificationHash } });
+            if (prior) await tx.bankAccountMap.update({ where: { id: prior.id }, data: {
+              ...account, syncCursor: null, syncFrom: null, syncTo: null,
+              ...(prior.currency !== account.currency && { accountId: null }),
+            } });
+            else await tx.bankAccountMap.create({ data: { ...account, connectionId: connection.id } });
           }
-        });
-        connectionId = old.id;
-      } else {
-        const connection = await settings.db.bankConnection.create({ data: { householdId: auth.householdId, institution: result.institution, countryCode: state.country, consentUntil: new Date(result.validUntil), status: 'ACTIVE', accounts: { create: result.accounts.map(a => ({ providerAccountUid: a.uid, identificationHash: stableAccountIdentity(a), displayName: a.name || a.uid, currency: a.currency.toUpperCase() })) } } });
-        connectionId = connection.id;
-      }
-      await record(settings.db as never, request.id, auth.memberId, 'bank.connection.created', connectionId);
+        } else {
+          connection = await tx.bankConnection.create({ data: {
+            ...data, householdId: current.householdId, status: 'ACTIVE', accounts: { create: accounts },
+          } });
+        }
+        await record(tx, request.id, current.memberId, 'bank.connection.created', connection.id);
+        return connection.id;
+      });
       return reply.send({ connected: true, connectionId });
     } catch (error) { return reply.code(error instanceof Problem ? error.status : 503).send({ error: error instanceof Problem ? error.reason : 'bank_unavailable' }); }
   });
   app.post<{ Body: Static<typeof mapping> }>('/banks/accounts/map', { schema: { body: mapping } }, async (request, reply) => write(settings, request, reply, true, async (tx, auth) => {
     const { connectionId, providerAccountUid, accountId } = request.body;
+    await lockConnection(tx, connectionId, auth.householdId);
     const remote = await tx.bankAccountMap.findFirst({ where: { connectionId, providerAccountUid, connection: { householdId: auth.householdId } } });
     if (!remote) throw new Problem(404, 'provider_account_missing');
     if (accountId === null) {
@@ -158,7 +180,7 @@ export function bankRoutes(app: FastifyInstance, settings: LedgerSettings) {
     }
     const account = await lockAccount(tx, auth.householdId, accountId);
     if (account.currency !== remote.currency) throw new Problem(409, 'account_currency_mismatch');
-    const conflict = await tx.bankAccountMap.findFirst({ where: { accountId, connectionId: { not: connectionId } } });
+    const conflict = await tx.bankAccountMap.findFirst({ where: { accountId, id: { not: remote.id } } });
     if (conflict) throw new Problem(409, 'account_already_mapped');
     await tx.bankAccountMap.update({ where: { id: remote.id }, data: { accountId } });
     await record(tx, request.id, auth.memberId, 'bank.account.mapped', remote.id);
@@ -199,7 +221,7 @@ async function fetchSyncSnapshot(bank: BankSettings, db: PrismaClient, connectio
   if (connection.consentUntil <= new Date()) throw new Problem(409, 'consent_expired');
   if (!connection.accounts.length) throw new Problem(409, 'account_mapping_required');
   const provider = await configured(bank, db as never); const pages: SyncSnapshot['pages'] = [];
-  for (const map of connection.accounts.slice(0, 20)) {
+  for (const map of connection.accounts) {
     const from = map.syncFrom ?? new Date(Date.now() - 90 * 86400_000);
     const to = map.syncTo ?? new Date();
     const result = await provider.transactions(map.providerAccountUid, from.toISOString().slice(0, 10), to.toISOString().slice(0, 10), map.syncCursor);
@@ -208,10 +230,10 @@ async function fetchSyncSnapshot(bank: BankSettings, db: PrismaClient, connectio
   return { connectionId, householdId, pages };
 }
 async function commitSync(tx: Prisma.TransactionClient, snapshot: SyncSnapshot, householdId: number, actorId: string, requestId: string) {
+  await lockConnection(tx, snapshot.connectionId, householdId);
   const connection = await tx.bankConnection.findFirst({ where: { id: snapshot.connectionId, householdId } });
   if (!connection) throw new Problem(404, 'connection_missing');
   if (connection.consentUntil <= new Date() || connection.status !== 'ACTIVE') throw new Problem(409, 'consent_expired');
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(834794, hashtext(${connection.id}))::text`;
   let imported = 0; let review = 0;
   for (const page of snapshot.pages) {
     const map = await tx.bankAccountMap.findFirst({ where: { id: page.mapId, connectionId: connection.id, accountId: page.accountId, identificationHash: page.identificationHash } });
