@@ -195,6 +195,9 @@ a.action { text-decoration: none; }
 .budget-category-name { padding-inline-start: 28px; }
 .budget-activity-memo { display: block; margin-top: 2px; }
 .budget-month-control .action { min-width: 36px; }
+.m4-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--table-head); overflow-wrap: anywhere; }
+.m4-row > :first-child { min-width: min(100%, 260px); flex: 1; }
+.m4-row .entry { max-width: 260px; }
 @media (max-width: 720px) {
   .budget-month-control .field { width: 125px; }
   .budget-month-control .action { min-height: 36px; }

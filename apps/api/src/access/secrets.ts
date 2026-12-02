@@ -37,3 +37,5 @@ export function secretStore(master: Buffer) {
     },
   };
 }
+
+export type SecretStore = ReturnType<typeof secretStore>;

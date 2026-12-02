@@ -48,6 +48,8 @@ model Household {
   budgets         Budget[]
   categoryGroups  BudgetCategoryGroup[]
   categories      BudgetCategory[]
+  recurringTemplates RecurringTemplate[]
+  bankConnections BankConnection[]
 }
 
 model Member {
@@ -127,6 +129,8 @@ model Account {
   reconciliations     Reconciliation[]
   transfersFrom       Transfer[]       @relation("TransferFrom")
   transfersTo         Transfer[]       @relation("TransferTo")
+  recurringTemplates RecurringTemplate[]
+  bankMaps           BankAccountMap[]
 
   @@index([householdId])
 }
@@ -141,6 +145,7 @@ model Payee {
   updatedAt    DateTime           @updatedAt @db.Timestamptz(3)
   transactions Transaction[]
   splitLines   TransactionSplit[]
+  recurringTemplates RecurringTemplate[]
 
   @@unique([householdId, name])
   @@index([householdId])
@@ -172,12 +177,118 @@ model Transaction {
   createdAt        DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
   splits           TransactionSplit[]
+  bankImport      BankImport?
+  recurringOccurrence RecurringOccurrence?
 
   @@index([householdId, date])
   @@index([accountId, date])
   @@index([transferId])
   @@index([reconciliationId])
   @@index([categoryId])
+}
+
+model RecurringTemplate {
+  id            String   @id @default(uuid()) @db.Uuid
+  householdId   Int      @default(1)
+  household     Household @relation(fields: [householdId], references: [id])
+  accountId     String   @db.Uuid
+  account       Account  @relation(fields: [accountId], references: [id])
+  payeeId       String?  @db.Uuid
+  payee         Payee?   @relation(fields: [payeeId], references: [id])
+  categoryId    String?  @db.Uuid
+  category      BudgetCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  description   String   @db.VarChar(120)
+  amountCents   Int
+  currency      String   @db.VarChar(3)
+  memo          String?  @db.VarChar(500)
+  frequency     String   @db.VarChar(16)
+  interval      Int      @default(1)
+  nextDate      DateTime @db.Date
+  active        Boolean  @default(true)
+  createdBy     String   @db.Uuid
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+  occurrences   RecurringOccurrence[]
+  @@index([householdId, active, nextDate])
+}
+
+model RecurringOccurrence {
+  id           String   @id @default(uuid()) @db.Uuid
+  templateId   String   @db.Uuid
+  template     RecurringTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  dueDate      DateTime @db.Date
+  status       String   @default("DUE") @db.VarChar(16)
+  transactionId String? @unique @db.Uuid
+  transaction  Transaction? @relation(fields: [transactionId], references: [id])
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  @@unique([templateId, dueDate])
+  @@index([status, dueDate])
+}
+
+model BankConnection {
+  id             String   @id @default(uuid()) @db.Uuid
+  householdId    Int      @default(1)
+  household      Household @relation(fields: [householdId], references: [id])
+  institution    String   @db.VarChar(120)
+  countryCode    String   @default("PT") @db.VarChar(2)
+  consentUntil   DateTime @db.Timestamptz(3)
+  status         String   @default("ACTIVE") @db.VarChar(20)
+  lastSyncAt     DateTime? @db.Timestamptz(3)
+  lastSyncStatus String?  @db.VarChar(20)
+  lastSyncError  String?  @db.VarChar(80)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  accounts       BankAccountMap[]
+  imports        BankImport[]
+  @@index([householdId, status, consentUntil])
+}
+
+model BankAccountMap {
+  id                String @id @default(uuid()) @db.Uuid
+  connectionId      String @db.Uuid
+  connection        BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  providerAccountUid String @db.VarChar(160)
+  accountId         String? @db.Uuid
+  account           Account? @relation(fields: [accountId], references: [id])
+  displayName       String @db.VarChar(160)
+  currency          String @db.VarChar(3)
+  @@unique([connectionId, providerAccountUid])
+  @@unique([accountId, connectionId])
+}
+
+model BankConsentState {
+  state      String   @id @db.VarChar(64)
+  memberId   String   @db.Uuid
+  sessionId  String   @db.Uuid
+  renewalConnectionId String? @db.Uuid
+  aspspName  String   @db.VarChar(120)
+  country    String   @db.VarChar(2)
+  expiresAt  DateTime @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  @@index([expiresAt])
+}
+
+model BankImport {
+  id              String @id @default(uuid()) @db.Uuid
+  connectionId    String @db.Uuid
+  connection      BankConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  providerAccountUid String @db.VarChar(160)
+  providerTransactionId String @db.VarChar(200)
+  transactionId   String? @unique @db.Uuid
+  transaction     Transaction? @relation(fields: [transactionId], references: [id])
+  status          String @default("IMPORTED") @db.VarChar(24)
+  issue           String? @db.VarChar(80)
+  sourceDate      DateTime? @db.Date
+  sourceDateRaw   String @db.VarChar(80)
+  amountCents     Int?
+  sourceAmount    String @db.VarChar(80)
+  currency        String? @db.VarChar(3)
+  sourceCurrency  String @db.VarChar(16)
+  description     String @db.VarChar(500)
+  firstSeenAt     DateTime @default(now()) @db.Timestamptz(3)
+  reviewedAt      DateTime? @db.Timestamptz(3)
+  @@unique([providerAccountUid, providerTransactionId])
+  @@index([status, firstSeenAt])
 }
 
 model TransactionSplit {
@@ -229,6 +340,7 @@ model BudgetCategory {
   createdAt   DateTime            @default(now()) @db.Timestamptz(3)
   assignments BudgetAssignment[]
   transactions Transaction[]
+  recurringTemplates RecurringTemplate[]
   splits      TransactionSplit[]
 
   @@unique([groupId, name])

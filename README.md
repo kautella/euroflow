@@ -1,5 +1,30 @@
 # Euroflow
 
+## Enable Banking sandbox
+
+Euroflow supports Enable Banking account-information access only. For a synthetic
+local walkthrough, set `EUROFLOW_BANK_MODE=mock` on the API process, sign in as
+an administrator, open **Banks**, and use the “Enable Banking Sandbox” institution.
+The mock returns one synthetic EUR account and one synthetic booked transaction;
+map the remote account to a ledger account before syncing. The mock never contacts
+a bank. Clear the setting and restart the API before configuring a real provider.
+
+For a provider sandbox run, register a sandbox application with Enable Banking,
+allowlist `https://<your-host>/api/banks/callback` (or the matching local origin),
+and configure the application ID and RSA private key in Banks. Euroflow encrypts
+those values at rest with `EUROFLOW_KEY`. Start consent from the signed-in admin
+browser and complete the bank redirect in that browser so its session-bound state
+returns to the configured callback. Then explicitly map each remote account to a
+ledger account and choose **Sync now**. Consent is read-only and expires according
+to the provider response. Imported rows remain linked to their Enable Banking
+account and provider transaction identity; rows conflicting with a locked
+statement or canonical validation are held for administrator review.
+
+Do not use production accounts or credentials for development validation. The
+Enable Banking sandbox may require provider-side application activation and bank
+specific sandbox access; this repository has only been validated with its mocked
+provider unless a separate sandbox run is recorded.
+
 Euroflow is a self-hosted budgeting project for one household. Each person uses an individual account and an emailed sign-in code. The current milestone includes setup, an operational status page, member management, sessions, and a manual ledger of accounts, payees, entries, splits, transfers and reconciliations.
 
 ## Run locally

@@ -156,6 +156,8 @@ export function Shell() {
         <nav aria-label="Main navigation">
           <Link to="/" activeOptions={{ exact: true }}>Status</Link>
           <Link to="/budget">Budget</Link>
+          <Link to="/banks">Banks</Link>
+          <Link to="/recurring">Recurring</Link>
           <Link to="/accounts">Accounts</Link>
           <Link to="/payees">Payees</Link>
           <Link to="/household">Household</Link>

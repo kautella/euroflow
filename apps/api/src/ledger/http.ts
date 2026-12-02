@@ -5,8 +5,9 @@ import type { AccessSettings } from '../access/http.js';
 import { boundToSession, cookieName, currentSession, lockMember } from '../access/repository.js';
 import type { HouseholdRole, Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { Prisma as PrismaRuntime } from '../generated/prisma/client.js';
+import type { SecretStore } from '../access/secrets.js';
 
-export type LedgerSettings = Pick<AccessSettings, 'db' | 'origin'>;
+export type LedgerSettings = Pick<AccessSettings, 'db' | 'origin'> & { secrets?: SecretStore };
 export type DB = Prisma.TransactionClient;
 export type Auth = {
   memberId: string;
