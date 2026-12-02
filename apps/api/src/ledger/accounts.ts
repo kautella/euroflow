@@ -124,12 +124,16 @@ export function accountRoutes(app: FastifyInstance, settings: LedgerSettings) {
     if (current.version !== request.body.version) {
       throw new Problem(409, 'stale_record', { version: current.version });
     }
-    const [entries, transfers, reconciliations] = await Promise.all([
+    const [entries, transfers, reconciliations, recurringTemplates, bankMappings] = await Promise.all([
       tx.transaction.count({ where: { accountId: current.id } }),
       tx.transfer.count({ where: { OR: [{ fromAccountId: current.id }, { toAccountId: current.id }] } }),
       tx.reconciliation.count({ where: { accountId: current.id } }),
+      tx.recurringTemplate.count({ where: { accountId: current.id } }),
+      tx.bankAccountMap.count({ where: { accountId: current.id } }),
     ]);
     if (entries + transfers + reconciliations > 0) throw new Problem(409, 'account_in_use');
+    if (recurringTemplates) throw new Problem(409, 'account_has_recurring_templates', { count: recurringTemplates });
+    if (bankMappings) throw new Problem(409, 'account_has_bank_mappings', { count: bankMappings });
     await tx.account.delete({ where: { id: current.id } });
     await audit(tx, request.id, auth.memberId, 'account.deleted', current.id);
     return { status: 204 };

@@ -3,6 +3,7 @@ import fastifyStatic from '@fastify/static';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { buildApp } from './app.js';
 import { decodeKey, deriveKey } from './access/keys.js';
+import { secretStore } from './access/secrets.js';
 import { configureMail } from './access/mail.js';
 import { pruneAccessData } from './access/repository.js';
 import { PrismaClient } from './generated/prisma/client.js';
@@ -32,6 +33,7 @@ const app = buildApp(async () => {
   db: prisma,
   origin: origin.origin,
   codeKey: deriveKey(master, 'email-codes'),
+  secrets: secretStore(master),
   bootstrapToken,
   mail: configureMail(process.env),
   mailFailure: requestId => console.error(`Euroflow SMTP delivery failed (${requestId})`),

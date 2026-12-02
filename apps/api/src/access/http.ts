@@ -2,6 +2,7 @@ import { Type } from '@sinclair/typebox';
 import type { FastifyReply } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { MailCode } from './mail.js';
+import type { SecretStore } from './secrets.js';
 
 export type AccessSettings = {
   db: PrismaClient;
@@ -10,6 +11,7 @@ export type AccessSettings = {
   bootstrapToken?: string;
   mail?: MailCode;
   mailFailure: (requestId: string) => void;
+  secrets?: SecretStore;
 };
 
 export const strict = { additionalProperties: false };

@@ -17,7 +17,9 @@ type Event = 'household.created' | 'member.added' | 'member.role_changed' | 'mem
 
 export type AuditEvent = Event | 'budget.group.created' | 'budget.group.updated'
   | 'budget.category.created' | 'budget.category.updated' | 'budget.assignment.updated'
-  | 'budget.transaction.categorized';
+  | 'budget.transaction.categorized' | 'recurring.created' | 'bank.connection.created'
+  | 'recurring.deleted'
+  | 'bank.account.mapped' | 'bank.sync.completed' | 'bank.import.reviewed';
 
 export function record(db: DB, requestId: string, actorId: string, event: AuditEvent, target: string,
   details?: Prisma.InputJsonValue) {

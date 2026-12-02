@@ -53,7 +53,7 @@ export function buildApp(checkDatabase: () => Promise<void>, access?: AccessSett
       });
       signInRoutes(api, access);
       memberRoutes(api, access);
-      ledgerRoutes(api, access);
+      ledgerRoutes(api, { ...access, secrets: access.secrets });
       api.get('/openapi.json', { schema: { hide: true } }, () => api.swagger());
     }, { prefix: '/api' });
   }

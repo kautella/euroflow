@@ -1,5 +1,33 @@
 # Euroflow
 
+## Enable Banking sandbox
+
+Euroflow supports Enable Banking account-information access only. For a synthetic
+local walkthrough, set `EUROFLOW_BANK_MODE=mock` on the API process, sign in as
+an administrator, open **Banks**, and use the “Enable Banking Sandbox” institution.
+The mock returns one synthetic EUR account and one synthetic booked transaction;
+map the remote account to a ledger account before syncing. The mock never contacts
+a bank. Clear the setting and restart the API before configuring a real provider.
+
+For a provider sandbox run, register a sandbox application with Enable Banking,
+allowlist `https://<your-host>/api/banks/callback` (or the matching local origin),
+and configure the application ID and RSA private key in Banks. Euroflow encrypts
+those values at rest with `EUROFLOW_KEY`. Start consent from the signed-in admin
+browser. The provider callback stores a short lived, one time continuation and
+returns to the same origin; the browser then resumes only if the original admin
+session is still active. This keeps the strict session cookie unchanged. Explicitly
+map each remote account to a ledger account and choose **Sync now**. Consent uses
+the selected institution's maximum validity and the returned session expiry.
+Imports keep a stable account identity and source reference. Rows with ambiguous
+identifiers, locked statement dates, invalid values, or currency conflicts remain
+available for administrator review. Large provider pages resume from their saved
+continuation key and report an incomplete sync until all pages have been fetched.
+
+Do not use production accounts or credentials for development validation. The
+Enable Banking sandbox may require provider-side application activation and bank
+specific sandbox access; this repository has only been validated with its mocked
+provider unless a separate sandbox run is recorded.
+
 Euroflow is a self-hosted budgeting project for one household. Each person uses an individual account and an emailed sign-in code. The current milestone includes setup, an operational status page, member management, sessions, and a manual ledger of accounts, payees, entries, splits, transfers and reconciliations.
 
 ## Run locally
@@ -97,6 +125,22 @@ Compose provisions the runtime database login, then applies pending migrations a
 | `POST /api/budget/groups`, `POST /api/budget/categories` | Create category groups and categories |
 | `PATCH /api/budget/assignments/:categoryId/:month` | Save a versioned monthly assignment |
 | `PATCH /api/transactions/:id/categories` | Categorize an entry or its split lines, including reconciled entries |
+| `GET /api/recurring` | List active templates and due or upcoming previews without writing transactions |
+| `POST /api/recurring` | Create an administrator-managed recurring template |
+| `POST /api/recurring/:id/occurrences/confirm` | Confirm one occurrence and create its ledger entry atomically |
+| `DELETE /api/recurring/:id` | Remove a template only when it has no confirmed occurrences |
+| `GET /api/banks/aspsps`, `POST /api/banks/connect` | List Enable Banking institutions and start consent |
+| `GET /api/banks/callback`, `POST /api/banks/continue` | Return from provider consent and resume the original admin session |
+| `PUT /api/banks/configuration` | Store encrypted Enable Banking application credentials |
+| `POST /api/banks/accounts/map` | Map or unmap a provider account to a ledger account |
+| `POST /api/banks/:id/sync` | Fetch a bounded page of read-only account activity into the canonical ledger |
+| `GET /api/banks/imports?offset=0&review=needed` | Page through unresolved source records, including items held for administrator review |
+| `POST /api/banks/imports/:id/review` | Mark an imported or held source record as reviewed |
+
+Recurring templates generate dated previews only. Each occurrence creates a
+ledger entry only after an administrator chooses **Review and create entry**.
+Monthly and yearly dates follow the original schedule anchor, including when a
+month has fewer days.
 
 ## Contribute
 
